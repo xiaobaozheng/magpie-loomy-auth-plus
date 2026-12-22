@@ -23,7 +23,9 @@ if (renamed) {
 }
 
 try {
-  const r = spawnSync(process.argv[2] || "npm publish --access public", {
+  // 版本号带 -fork.N 预发布段（npm 视为 prerelease），不带 --tag 会被拒绝发布；
+// 这里固定发到 latest，装的时候才不用写版本号。
+const r = spawnSync(process.argv[2] || "npm publish --access public --tag latest", {
     shell: true,
     encoding: "utf8",
   })
