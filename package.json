@@ -33,7 +33,7 @@
   "license": "MIT",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/xiaobaozheng/magpie-loomy-auth.git"
+    "url": "git+https://github.com/xiaobaozheng/magpie-loomy-auth-plus.git"
   },
   "engines": {
     "node": "^22.19.0 || >=24.0.0"
@@ -53,9 +53,9 @@
     }
   },
   "bugs": {
-    "url": "https://github.com/xiaobaozheng/magpie-loomy-auth/issues"
+    "url": "https://github.com/xiaobaozheng/magpie-loomy-auth-plus/issues"
   },
-  "homepage": "https://github.com/xiaobaozheng/magpie-loomy-auth#readme",
+  "homepage": "https://github.com/xiaobaozheng/magpie-loomy-auth-plus#readme",
   "publishConfig": {
     "access": "public"
   }

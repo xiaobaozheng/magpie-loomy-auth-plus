@@ -19,7 +19,7 @@
 ## 安装
 
 ```bash
-magpie plugin add github:xiaobaozheng/magpie-loomy-auth
+magpie plugin add github:xiaobaozheng/magpie-loomy-auth-plus
 magpie plugin list            # 应看到 loomy (讯飞 Loomy (native))
 ```
 
