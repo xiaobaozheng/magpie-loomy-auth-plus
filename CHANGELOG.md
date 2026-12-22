@@ -3,6 +3,15 @@
 > 每个版本一节，**一条一行**，说用户能感知的变化。
 > 格式与发布流程见 [magpie-plugin-scaffold](https://github.com/Johorion/magpie-plugin-scaffold) 的 [UPDATING.md](https://github.com/Johorion/magpie-plugin-scaffold/blob/main/UPDATING.md)。
 
+## 0.5.8-fork.13 — 2026-12-22
+
+**发布：仓库独立成 `magpie-loomy-auth-plus`，并首次发布到 npm**
+
+- 仓库从 fork 迁到独立仓库 `xiaobaozheng/magpie-loomy-auth-plus`（不再是 GitHub fork，可被搜索与主页收录）。
+- npm 包名改为 **`magpie-loomy-auth-plus`**（无 scope，任何人都能装）：`package.json`、`registry-entry.json`、`publish-npm.mjs` 三处同步。
+- 安装方式两种：`magpie plugin add github:xiaobaozheng/magpie-loomy-auth-plus`，或发布后 `magpie plugin add magpie-loomy-auth-plus`。
+- 功能与 0.5.8-fork.12 完全一致，本版只改发布面。
+
 ## 0.5.8-fork.12 — 2026-12-22
 
 **优化：积分查询从「定时轮询」改成「本地推算 + 长缓存」，并给查询通道补上限流冷却**
