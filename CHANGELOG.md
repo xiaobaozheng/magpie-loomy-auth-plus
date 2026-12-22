@@ -3,6 +3,14 @@
 > 每个版本一节，**一条一行**，说用户能感知的变化。
 > 格式与发布流程见 [magpie-plugin-scaffold](https://github.com/Johorion/magpie-plugin-scaffold) 的 [UPDATING.md](https://github.com/Johorion/magpie-plugin-scaffold/blob/main/UPDATING.md)。
 
+## 0.5.8-fork.14 — 2026-12-22
+
+**发布：首次发布到 npm（`magpie-loomy-auth-plus@0.5.8-fork.14`）**
+
+- npm 包 `magpie-loomy-auth-plus` 已发布，维护者与 GitHub 用户名一致（`xiaobaozheng`），`latest` 指向本版。
+- 安装方式两种：`magpie plugin add magpie-loomy-auth-plus`，或 `magpie plugin add github:xiaobaozheng/magpie-loomy-auth-plus`。
+- 功能与 0.5.8-fork.13 一致（即 fork.12 的查询预算改造），本版只补齐发布面。
+
 ## 0.5.8-fork.13 — 2026-12-22
 
 **发布：仓库独立成 `magpie-loomy-auth-plus`，并首次发布到 npm**
