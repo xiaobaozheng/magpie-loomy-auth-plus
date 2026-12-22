@@ -26,7 +26,8 @@ test("extractUuid：无 uuid 返回空串", () => {
 test("buildAuthUrl：带 appid / redirect_uri / #wechat_redirect", () => {
   const u = buildAuthUrl("STATE123")
   assert.match(u, /^https:\/\/open\.weixin\.qq\.com\/connect\/qrconnect\?/)
-  assert.match(u, /appid=wx18d60be432287cf8/)
+  // 不写死 AppID（它是公开标识，且可由 LOOMY_WECHAT_APP_ID 覆盖）：只校验形状。
+  assert.match(u, /appid=wx[0-9a-f]{16}/)
   assert.match(u, /redirect_uri=https%3A%2F%2Floomy\.xunfei\.cn%2Foauth%2Fwechat%2Fcallback/)
   assert.match(u, /scope=snsapi_login/)
   assert.match(u, /#wechat_redirect$/)

@@ -14,8 +14,16 @@
 // ⚠️ redirect_uri 必须是官方地址：微信校验域名白名单，换成 127.0.0.1 / 任意域名
 //    会返回「redirect_uri 参数错误」。它只用于取 uuid，不参与回调（code 从长轮询拿）。
 
-/** 微信开放平台「网站应用」AppID（取自 Loomy 客户端 .env.prod 的 LOOMY_WECHAT_APP_ID）。 */
-export const LOOMY_WECHAT_APP_ID = "wx18d60be432287cf8"
+/**
+ * 微信开放平台「网站应用」AppID（取自 Loomy 客户端 .env.prod 的 LOOMY_WECHAT_APP_ID）。
+ *
+ * ⚠ 这**不是密钥**：AppID 是公开标识，真正的敏感项是 AppSecret（从不出现在本仓库）。
+ *   单独拿到 AppID 无法冒充该应用，所以 GitHub 的 secret scanning 警报按 "won't fix" 处理；
+ *   想彻底不出现，用 `LOOMY_WECHAT_APP_ID` 覆盖并在自己机器上配置即可。
+ */
+export const LOOMY_WECHAT_APP_ID =
+  (typeof process.env.LOOMY_WECHAT_APP_ID === "string" ? process.env.LOOMY_WECHAT_APP_ID.trim() : "")
+  || "wx18d60be432287cf8"
 
 /** 官方授权回调地址（域名白名单占位，实际 404，本链路不依赖它可达）。 */
 export const LOOMY_WECHAT_REDIRECT_URI = "https://loomy.xunfei.cn/oauth/wechat/callback"
