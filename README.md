@@ -3,16 +3,18 @@
 把讯飞 Loomy 的模型接进 magpie 的**原生 API Key 体验**：纯网络登录、逐头复刻官方聊天请求、
 不依赖官方客户端、不注入官方系统提示词。
 
-> 可从 GitHub 直接安装本 fork。
-> 不要把这里的内容贴到公开仓库/公开文档里。
+> 本仓库是 `magpie-loomy-auth` 的增强 fork，独立发布为 `magpie-loomy-auth-plus`。
+> 第三方实现，与讯飞官方无关；请自行评估使用风险。
 
-## 它和公开版有什么区别
+## 它和上游版有什么区别
 
-| | 公开版 `magpie-loomy-auth` | 本仓库 `magpie-plugin-loomy-auth` |
+| | 上游 `magpie-loomy-auth` | 本仓库 `magpie-loomy-auth-plus` |
 |---|---|---|
-| 登录 | 三种：读本机客户端 / 短信 / 粘贴 | 两种：**短信 / 粘贴**（不读本机任何文件） |
-| 官方客户端 | 可从中导入登录态 | **完全不依赖**，装了也不用 |
-| 系统提示词 | 不注入（但与官方共存时可能被客户端注入） | **不注入**，且会把误抄进来的官方 soul prompt 剥掉 |
+| 登录 | 微信扫码 / 短信 / 粘贴 session | 同左，另可从本机客户端找回有效 session（401 时自动续期） |
+| 官方客户端 | 可从中导入登录态 | 不依赖；仅在 session 失效时可选地找回 |
+| 系统提示词 | 不注入（与官方共存时可能被客户端注入） | 不注入，且会把误抄进来的官方 soul prompt 剥掉 |
+| 积分查询 | 定时轮询，按剩余量分档 TTL | **本地推算 + 长缓存**（真读只跨档 / 2 小时 / 400 / 跨日触发），查询通道 429 退避，避免上游风控 |
+| 身份查询 | 每 10 分钟确认团队身份 | 三态缓存：纯个人 7 天、有团队 24 小时 |
 | 安全 | 基础 | 凭据脱敏、上游白名单、redirect 拒绝、隐私扫描（见 `docs/security.md`） |
 | 请求头 | 官方 7 个追踪头 | 同左，逐头一致 |
 
@@ -20,7 +22,7 @@
 
 ```bash
 magpie plugin add github:xiaobaozheng/magpie-loomy-auth-plus
-magpie plugin list            # 应看到 loomy (讯飞 Loomy (native))
+magpie plugin list            # 应看到 loomy (讯飞 Loomy)
 ```
 
 > npm 上的 `@johorion/magpie-loomy-auth` 是上游版，不包含本 fork 的改动。
