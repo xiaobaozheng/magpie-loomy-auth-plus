@@ -1,11 +1,11 @@
 {
   "package": "magpie-loomy-auth-plus",
-  "name": "讯飞 Loomy",
+  "name": "讯飞 Loomy Plus",
   "providers": [
     "loomy"
   ],
   "summary": {
-    "en": "Loomy (iFlytek): network-only sign-in (SMS / pasted session) with no official client required, the official chat request reproduced header-for-header, no injected system prompt, hardened credentials, and credit pools (daily / permanent / team) reported as the host routes them.",
-    "zh": "讯飞 Loomy：纯网络登录（短信 / 粘贴 session），不依赖官方客户端；聊天请求逐头复刻官方；不注入系统提示词；凭据脱敏与上游白名单加固；今日池 / 永久池 / 团队池按宿主路由语义上报。"
+    "en": "Loomy (iFlytek) enhanced: WeChat QR / SMS / pasted-session sign-in with no official client; chat requests reproduced header-for-header with no injected system prompt; daily / permanent / team credit pools reported as the host routes them; credit polling replaced by local estimation, long caches and 429 backoff to stay clear of upstream risk control.",
+    "zh": "讯飞 Loomy 增强版：微信扫码 / 短信 / 粘贴 session 三种纯网络登录，不依赖官方客户端；聊天请求逐头复刻官方、不注入系统提示词；今日 / 永久 / 团队三池按宿主路由语义上报；积分查询改为本地推算 + 长缓存 + 429 退避，避免触发上游风控。"
   }
 }
