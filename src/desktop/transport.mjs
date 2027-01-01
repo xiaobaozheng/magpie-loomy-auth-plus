@@ -37,6 +37,7 @@ export async function desktopSignedRequest({
   body,
   purpose,
   kernel = true,
+  extraHeaders = {},
   dependencies = {},
 }) {
   if (signingDisabled()) return null
@@ -64,6 +65,7 @@ export async function desktopSignedRequest({
       kernel,
       purpose,
       deviceToken: live.deviceToken,
+      extraHeaders,
     })
     return {
       headers: signed.headers,

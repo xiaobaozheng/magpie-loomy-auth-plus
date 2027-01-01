@@ -30,6 +30,10 @@
   - 本仓库 `src/desktop/client.mjs`、`memory.mjs`、`mark.mjs`、`mark-helper.cjs` 与
     `protocol.mjs` 基于该项目的同路径文件适配；只保留聊天原生签名所需部分，并移除了额外的
     `/desktop/models` 校准请求。安装目录发现增加了运行中进程与 `loomy` 协议处理器两条路径。
+  - 本仓库 `src/web/*`（`browser.mjs`、`device-id.mjs`、`device-token.mjs`、`login.mjs`、
+    `mark-algo.mjs`、`protocol.mjs`、`transport.mjs`）基于 `pigman18/magpie-loomy@0.3.3`
+    的网页登录与纯 JS 设备签名实现适配：隔离浏览器捕获登录回调、浏览器设备证据续期、
+    共用 `loomy-device-token.json` 令牌缓存、Loomy 2.0.2 原生 `mark` 算法的纯 JS 复现。
   - 上游项目的 MIT 许可要求保留版权与许可声明；其完整 MIT 条款与来源说明见上述仓库的
     `LICENSE` 与 `NOTICE.md`。
 

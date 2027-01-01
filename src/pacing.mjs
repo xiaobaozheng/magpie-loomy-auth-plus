@@ -129,11 +129,11 @@ const clampNum = (n, lo, hi) => Math.min(Math.max(n, lo), hi)
  * 从响应读「上游要求的等待秒数」。优先级：
  *   ① 自定义头 `guard-retry-after-ms`（毫秒）—— magpie/上游守卫实际给的就是这个（实测约 20 分钟）；
  *   ② 标准 `Retry-After`（秒数或 HTTP-date）。
- * 都读不到就返回 fallbackSeconds（默认 120s）。
+ * 都读不到就返回 fallbackSeconds（默认 0：上游没要求等待就不在本地发明暂停）。
  * ⚠ 这个值要写回响应头的 `Retry-After` 交给宿主，宿主才会按 ~N 分钟冷却账号，
  *   而不是「拿不到时长 → 按到次日重置罚一天」。
  */
-export function hostRetryAfterSeconds(response, { fallbackSeconds = 120, maxSeconds = 6 * 3600, now = Date.now } = {}) {
+export function hostRetryAfterSeconds(response, { fallbackSeconds = 0, maxSeconds = 6 * 3600, now = Date.now } = {}) {
   const h = response?.headers
   const guard = h?.get?.("guard-retry-after-ms")?.trim()
   if (guard && /^\d+$/.test(guard)) return clampNum(Math.ceil(Number(guard) / 1000), 1, maxSeconds)
@@ -148,9 +148,9 @@ export function hostRetryAfterSeconds(response, { fallbackSeconds = 120, maxSeco
 
 /**
  * 内部冷却用的毫秒版（读同一来源，封顶 maxMs 防止一个头把号冻太久）。
- * Loomy 实测 429 到恢复约 83 秒；没有头时默认 90 秒。
+ * 没有上游等待头时返回 0 —— 暂停与否由上游决定，不在本地发明时长。
  */
-export function retryAfterMs(response, { now = Date.now, fallbackMs = 90_000, maxMs = 6 * 3600_000 } = {}) {
+export function retryAfterMs(response, { now = Date.now, fallbackMs = 0, maxMs = 6 * 3600_000 } = {}) {
   const seconds = hostRetryAfterSeconds(response, { fallbackSeconds: fallbackMs / 1000, maxSeconds: maxMs / 1000, now })
   return clampNum(Math.round(seconds * 1000), 0, maxMs)
 }

@@ -22,8 +22,8 @@ test("hostRetryAfterSeconds：Retry-After HTTP-date", () => {
   assert.equal(hostRetryAfterSeconds(r, { now: () => now }), 60)
 })
 
-test("hostRetryAfterSeconds：都没有 → fallbackSeconds（默认 120）", () => {
-  assert.equal(hostRetryAfterSeconds(hdr({})), 120)
+test("hostRetryAfterSeconds：都没有 → 默认 0（不在本地发明暂停时长）", () => {
+  assert.equal(hostRetryAfterSeconds(hdr({})), 0)
 })
 
 test("hostRetryAfterSeconds：封顶 maxSeconds，防一个头把号冻太久", () => {
@@ -33,7 +33,7 @@ test("hostRetryAfterSeconds：封顶 maxSeconds，防一个头把号冻太久", 
 test("retryAfterMs：读同一来源，默认不再把上游 20 分钟等待截成 10 分钟", () => {
   assert.equal(retryAfterMs(hdr({ "guard-retry-after-ms": "1215768" })), 1_216_000)
   assert.equal(retryAfterMs(hdr({ "retry-after": "30" })), 30_000)
-  assert.equal(retryAfterMs(hdr({})), 90_000)
+  assert.equal(retryAfterMs(hdr({})), 0)
 })
 
 test("chatFetch：上游 429 带 guard-retry-after-ms → 返回的响应带 Retry-After", async () => {

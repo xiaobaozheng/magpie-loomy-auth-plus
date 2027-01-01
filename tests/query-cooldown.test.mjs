@@ -1,4 +1,4 @@
-// 查询通道的限流冷却（R2）+ 流水只取一页（R5.1）+ 跨日错峰（R5.2）+ 模型目录进通道（R5.3）
+// 查询通道的限流冷却（只按上游等待头）+ 流水只取一页（R5.1）+ 跨日错峰（R5.2）+ 模型目录进通道（R5.3）
 //
 // 背景（实测画像）：查询通道没有任何限流退避，撞 429 之后失败只缓存 5 秒 ——
 // 于是「每 60 秒轮询」变成「每分钟主动再撞一次」，`clearUsageCache()` 更狠，
@@ -15,16 +15,16 @@ import {
   createCycleStagger,
   fetchDailyLedger,
   fetchModels,
-  queryCooldownHoldMs,
-  queryCooldownMs,
   queryCoolingFor,
   queryDayOffsetMs,
-  queryThrottleCount,
   tokenRequest,
 } from "../src/api.mjs"
 
-const json = (body, status = 200) =>
-  new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } })
+const json = (body, status = 200, extraHeaders = {}) =>
+  new Response(JSON.stringify(body), {
+    status,
+    headers: { "content-type": "application/json", ...extraHeaders },
+  })
 
 /** 前 n 次按 `status` 失败，之后成功；返回 fetcher 与调用计数。 */
 function scripted(responses) {
@@ -39,10 +39,12 @@ function scripted(responses) {
 
 const ok = (data = { ok: true }) => () => json({ code: "000000", data })
 const throttled = (status = 429) => () => json({ code: "100005", desc: "请求过于频繁" }, status)
+const throttledWith = (status, headers) => () =>
+  json({ code: "100005", desc: "请求过于频繁" }, status, headers)
 
-// ── R2 ① 撞限流 → 冻结，且冷却期内一个字节都不出站 ────────────────────
+// ── R2 ① 没有上游等待头 → 不在本地冻结 ────────────────────────────────
 
-test("429 → 失败带 stale:true，账号进冷却，冷却期内零出站", async () => {
+test("429 没有上游等待头：失败带 stale:true，但不本地暂停，下一次请求照常出站", async () => {
   const session = "cooldown-zero-egress-session"
   const { fetcher, calls } = scripted([throttled(429), ok()])
 
@@ -52,37 +54,35 @@ test("429 → 失败带 stale:true，账号进冷却，冷却期内零出站", a
       assert.equal(error.status, 429, "限流对外一律是 429（宿主按词表分支）")
       assert.equal(error.code, "rate_limited")
       assert.equal(error.stale, true, "没有新读数 → 调用方要沿用上次成功读数")
-      assert.ok(error.cooldownMs >= 45_000 && error.cooldownMs <= 90_000, `首次冷却落在 90s 全抖动区间，实际 ${error.cooldownMs}`)
+      assert.equal(error.cooldownMs, 0, "上游没给等待时长，本地不许发明冷却")
+      assert.doesNotMatch(error.message, /秒内不再重试/)
       return true
     },
   )
   assert.equal(calls.length, 1)
-  assert.ok(queryCoolingFor(session) > 0, "撞完必须真的处于冷却")
+  assert.equal(queryCoolingFor(session), 0, "没有上游等待头就不得进入本地冷却")
 
-  // 冷却期内：连续 3 次调用都不许出站，也不再抛「上游又拒了一次」之外的东西
-  for (let i = 0; i < 3; i += 1) {
-    await assert.rejects(
-      () => tokenRequest("GET", "/api/v1/points/balance", session, undefined, "积分查询", fetcher),
-      (error) => error.stale === true && error.status === 429,
-    )
-  }
-  assert.equal(calls.length, 1, "冷却期内 calls 必须还是 1（零出站）")
+  const data = await tokenRequest("GET", "/api/v1/points/balance", session, undefined, "积分查询", fetcher)
+  assert.deepEqual(data, { ok: true })
+  assert.equal(calls.length, 2, "下一次请求应真的出站，由上游决定是否继续限流")
 })
 
-test("403 / 503 同样按限流处理（Loomy 的 403 是风控拒绝，不是权限问题）", async () => {
+test("403 / 503 同样按限流处理；上游给 Retry-After 才按它冻结", async () => {
   for (const status of [403, 503]) {
     const session = `cooldown-status-${status}`
-    const { fetcher, calls } = scripted([throttled(status), ok()])
+    const { fetcher, calls } = scripted([throttledWith(status, { "retry-after": "30" }), ok()])
     await assert.rejects(
       () => tokenRequest("GET", "/api/v1/points/identity", session, undefined, "团队身份查询", fetcher),
       (error) => {
         assert.equal(error.status, 429, `${status} 对外映射成 429，别让宿主当鉴权失败`)
         assert.equal(error.stale, true)
         assert.equal(error.upstreamStatus, status, "上游原状态码留在结构化字段里")
+        assert.equal(error.cooldownMs, 30_000, "冻结时长完全取上游的 Retry-After")
         assert.doesNotMatch(error.message, /401|403|登录|失效/, "文案里不能出现让宿主误判「登录失效」的词")
         return true
       },
     )
+    assert.ok(queryCoolingFor(session) > 25_000, "上游要求等待就必须真的冷却")
     await assert.rejects(() => tokenRequest("GET", "/api/v1/points/identity", session, undefined, "团队身份查询", fetcher))
     assert.equal(calls.length, 1, `${status} 之后也必须零出站`)
   }
@@ -96,54 +96,24 @@ test("登录失效（HTTP 200 + code 100002）不进限流冷却", async () => {
     (error) => error.signIn === "expired" && error.status === 401 && !error.stale,
   )
   assert.equal(queryCoolingFor(session), 0, "鉴权失效该由宿主标记重新登录，不该被当成限流冻住")
-  assert.equal(queryThrottleCount(session), 0)
 })
 
-// ── R2 ② 退避时长：单调递增、封顶、全抖动 ────────────────────────────
+// ── R2 ② 冷却时长只取上游头：没有本地指数、没有抖动 ────────────────────
 
-test("退避基准：90s × 2^n，20 分钟封顶（单调不减）", () => {
-  const holds = [1, 2, 3, 4, 5, 6, 7, 8].map((n) => queryCooldownHoldMs(n))
-  assert.deepEqual(holds, [90_000, 180_000, 360_000, 720_000, 1_200_000, 1_200_000, 1_200_000, 1_200_000])
-  for (let i = 1; i < holds.length; i += 1) {
-    assert.ok(holds[i] >= holds[i - 1], `第 ${i + 1} 次不许比第 ${i} 次短`)
-  }
-  assert.ok(Math.max(...holds) <= 20 * 60_000, "封顶 20 分钟")
-})
-
-test("抖动是 0.5~1.0 倍区间内的随机值（多账号不会同时解冻）", () => {
-  for (const n of [1, 3, 6]) {
-    assert.equal(queryCooldownMs(n, { random: () => 0 }), Math.round(queryCooldownHoldMs(n) * 0.5))
-    assert.equal(queryCooldownMs(n, { random: () => 1 }), queryCooldownHoldMs(n))
-  }
-  const values = new Set()
-  for (let i = 0; i < 40; i += 1) values.add(queryCooldownMs(2))
-  assert.ok(values.size > 1, "抖动必须真的随机（固定时长会把齐发搬到解冻时刻）")
-  for (const v of values) assert.ok(v >= 90_000 && v <= 180_000, `第 2 次落在 [90s, 180s]，实际 ${v}`)
-})
-
-test("退避计数按「连续被限流」累计，成功即归零（用关掉冷却的实例验证增长）", async () => {
-  const saved = process.env.LOOMY_QUERY_COOLDOWN
-  process.env.LOOMY_QUERY_COOLDOWN = "0"
-  try {
-    // 关掉冷却后每次都会真的出站，才能连续制造两次 429 观察增长。
-    const mod = await import(`../src/api.mjs?nocd=${Date.now()}`)
-    const s = "cooldown-growth-session"
-    const first = scripted([throttled(429), throttled(429)])
-    const e1 = await mod.tokenRequest("GET", "/api/v1/points/balance", s, undefined, "积分查询", first.fetcher).catch((e) => e)
-    assert.equal(mod.queryThrottleCount(s), 1)
-    assert.ok(e1.cooldownMs >= 45_000 && e1.cooldownMs <= 90_000, `第 1 次 90s 档，实际 ${e1.cooldownMs}`)
-
-    const e2 = await mod.tokenRequest("GET", "/api/v1/points/balance", s, undefined, "积分查询", first.fetcher).catch((e) => e)
-    assert.equal(first.calls.length, 2, "冷却关掉时必须真的再出站")
-    assert.equal(mod.queryThrottleCount(s), 2)
-    assert.ok(e2.cooldownMs >= 90_000 && e2.cooldownMs <= 180_000, `第 2 次进 180s 档，实际 ${e2.cooldownMs}`)
-
-    await mod.tokenRequest("GET", "/api/v1/points/balance", s, undefined, "积分查询", async () => json({ code: "000000", data: {} }))
-    assert.equal(mod.queryThrottleCount(s), 0, "成功后必须清零")
-    assert.equal(mod.queryCoolingFor(s), 0)
-  } finally {
-    if (saved === undefined) delete process.env.LOOMY_QUERY_COOLDOWN
-    else process.env.LOOMY_QUERY_COOLDOWN = saved
+test("冷却时长只取上游头：Retry-After 与 guard-retry-after-ms 原样生效", async () => {
+  const cases = [
+    [{ "retry-after": "30" }, 30_000],
+    [{ "guard-retry-after-ms": "1215768" }, 1_216_000],
+  ]
+  for (const [headers, expected] of cases) {
+    const session = `cooldown-header-${expected}`
+    const { fetcher } = scripted([throttledWith(429, headers)])
+    await assert.rejects(
+      () => tokenRequest("GET", "/api/v1/points/balance", session, undefined, "积分查询", fetcher),
+      (error) => error.cooldownMs === expected,
+    )
+    const cooling = queryCoolingFor(session)
+    assert.ok(cooling > expected - 5_000 && cooling <= expected, `冷却应等于上游要求，实际 ${cooling}`)
   }
 })
 
@@ -231,7 +201,7 @@ test("错峰只作用于跨日后的首次读取，正常轮询与进程首次�
 
 test("fetchModels 走查询通道：目录撞 429 一样冻结账号", async () => {
   const session = "models-cooldown-session"
-  const { fetcher, calls } = scripted([throttled(429)])
+  const { fetcher, calls } = scripted([throttledWith(429, { "retry-after": "30" })])
 
   await assert.rejects(() => fetchModels(session, fetcher), (error) => error.stale === true && error.status === 429)
   assert.equal(calls.length, 1)

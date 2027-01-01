@@ -10,6 +10,8 @@ export const PROVIDER = "loomy"
 export const PROVIDER_NAME = "讯飞 Loomy"
 
 export const INTEGRATION_BASE = trim(process.env.LOOMY_POINTS_BASE_URL) || "https://loomyad.xunfei.cn"
+export const WORKSPACE_BASE =
+  trim(process.env.LOOMY_WORKSPACE_BASE_URL) || "https://loomy.xunfei.cn"
 export const XFYUN_ACCOUNT_BASE =
   trim(process.env.LOOMY_ACCOUNT_BASE_URL) || "https://account.xfinfr.com"
 
@@ -183,16 +185,6 @@ export const LEDGER_PAGE_SIZE = 50
 export const LEDGER_MAX_PAGES = 6
 
 /**
- * 查询通道被上游限流后的冷却（`src/api.mjs` 的 `tokenRequest`）。
- *
- * 90 秒是实测出来的下限：撞 429 到恢复要 **83 秒**（见 `src/pacing.mjs` 顶部的
- * 压测实录），给短了等于白撞一次。之后按 90s × 2^n 翻倍，20 分钟封顶 ——
- * 上游的惩罚窗口本身就长，次数多了再按 90 秒重试只是继续惹它。
- */
-export const QUERY_COOLDOWN_BASE_MS = 90_000
-export const QUERY_COOLDOWN_MAX_MS = 20 * 60_000
-
-/**
  * 流水校准页的硬频控：α_ledger 用的 `pointsActual` 要比差分法准，但它是
  * **额外 1 个 GET**。即使对账频繁，也最多 4 小时取一页；期间沿用已学到的 α。
  */
@@ -261,6 +253,7 @@ export const CLIENT_DEVICE_ID = "web"
  */
 export const CLIENT_UA = "Loomy|Desktop|Electron|macOS"
 export const CLIENT_VERSION = "2.0.0"
+export const CLIENT_FALLBACK_VERSION = "2.0.2"
 
 /**
  * 聊天请求的 `loomy-version` —— 逆向自**官方客户端 0.9.39**（2026-10-10 发布）。

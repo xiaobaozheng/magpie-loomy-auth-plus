@@ -3,6 +3,12 @@
 > 每个版本一节，**一条一行**，说用户能感知的变化。
 > 格式与发布流程见 [magpie-plugin-scaffold](https://github.com/Johorion/magpie-plugin-scaffold) 的 [UPDATING.md](https://github.com/Johorion/magpie-plugin-scaffold/blob/main/UPDATING.md)。
 
+## 0.5.8-fork.17 — 未发布
+
+- 推荐登录改为「网页登录（隔离浏览器，自动完成）」：用一次性 Chromium 隔离浏览器完成微信扫码或手机验证码，自动换网站会话、设备令牌与 model session；无需安装 Loomy 客户端，需要本机有 Chrome / Edge / 360 / QQ 等 Chromium 内核浏览器。原有微信扫码、短信、本机客户端导入、粘贴 session 四种方式保留。
+- 网页登录账号的聊天请求改走设备令牌 + 纯 JS `mark` 签名（不依赖本机 Loomy 客户端），并保留 `metadata.websiteCookie` 等字段；修复网页凭据因 `metadata` 丢失而长期走弱请求头、被限流后 `429` 一直 `429` 的根因。设备令牌续期失败时明确返回 `503` 并提示重新网页登录，不再静默回退弱请求头；已有 Pigman 网页登录账号无需重新登录即可复用。
+- 取消查询通道的本地指数冷却（90 秒起翻倍、20 分钟封顶、随机抖动）以及聊天通道无等待头时固定的 90 秒 / 8 秒兜底；只在上游明确返回 `Retry-After` 或 `guard-retry-after-ms` 时暂停，没给就不再伪造 `Retry-After` 或替上游决定暂停。
+
 ## 0.5.8-fork.16 — 未发布
 
 - 本机 Loomy 2.0 正在运行且登录同一账号时，聊天自动改用客户端当前 session、设备令牌、设备号和 `loomy-native.node` 签名 `traceparent`；无客户端或不同账号继续走原纯网络路径。支持自定义安装目录和 `LOOMY_NATIVE_SIGNING=0` 回滚。
