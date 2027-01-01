@@ -184,7 +184,7 @@ test("静态表里的免费标记必须跟上游一致（2026-11-20 起 Spark-X2
   assert.equal(m["qwen3.8-flash"].free, false)
   assert.equal(m["spark-x2.6"].free, false, "Spark-X2.6 已改 x2.5，标成免费会让 Free-first 路由白烧积分")
   assert.equal(m.auto.free, false)
-  for (const id of ["deepseek-v4.1-flash-1017", "Hy4-Flash", "GLM-5.3-Flash", "qwen3.8-flash"]) {
+  for (const id of ["deepseek-v4.1-flash-1214", "Hy4-Flash", "GLM-5.3-Flash", "qwen3.8-flash"]) {
     assert.equal(m[id].free, false, `${id} 不该是 free`)
   }
 })

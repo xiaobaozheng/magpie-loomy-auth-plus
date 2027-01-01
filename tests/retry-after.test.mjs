@@ -30,8 +30,8 @@ test("hostRetryAfterSeconds：封顶 maxSeconds，防一个头把号冻太久", 
   assert.equal(hostRetryAfterSeconds(hdr({ "guard-retry-after-ms": "999999999" }), { maxSeconds: 3600 }), 3600)
 })
 
-test("retryAfterMs：读同一来源，封顶 maxMs（默认 10 分钟）", () => {
-  assert.equal(retryAfterMs(hdr({ "guard-retry-after-ms": "1215768" })), 10 * 60_000) // 20.3min 被 10min 封顶
+test("retryAfterMs：读同一来源，默认不再把上游 20 分钟等待截成 10 分钟", () => {
+  assert.equal(retryAfterMs(hdr({ "guard-retry-after-ms": "1215768" })), 1_216_000)
   assert.equal(retryAfterMs(hdr({ "retry-after": "30" })), 30_000)
   assert.equal(retryAfterMs(hdr({})), 90_000)
 })

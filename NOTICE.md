@@ -23,6 +23,16 @@
   - deepseek 系模型只认 `<image_base64>` 标记、不认 `image_url` data URI 的结论，
     以及把标记并入相邻 text 块的做法。
 
+## 本机 Loomy 2.0 原生签名
+
+- **pigman18/magpie-loomy**（MIT License，Copyright (c) 2026 magpie-loomy contributors）
+  - 来源：`https://github.com/pigman18/magpie-loomy`
+  - 本仓库 `src/desktop/client.mjs`、`memory.mjs`、`mark.mjs`、`mark-helper.cjs` 与
+    `protocol.mjs` 基于该项目的同路径文件适配；只保留聊天原生签名所需部分，并移除了额外的
+    `/desktop/models` 校准请求。安装目录发现增加了运行中进程与 `loomy` 协议处理器两条路径。
+  - 上游项目的 MIT 许可要求保留版权与许可声明；其完整 MIT 条款与来源说明见上述仓库的
+    `LICENSE` 与 `NOTICE.md`。
+
 ## 与上述实现的差异
 
 本插件的额度上报口径与它们**不同**：市场现有实现不上报 `used`（或在拿不到上限时

@@ -219,7 +219,7 @@ test("config() 未登录也声明了模型（否则卡片显示 0 models）", as
   const ids = Object.keys(models ?? {})
   assert.deepEqual(
     ids.sort(),
-    ["GLM-5.3-Flash", "Hy4-Flash", "auto", "deepseek-v4.1-flash-1017", "qwen3.8-flash", "spark-x2.6"],
+    ["GLM-5.3-Flash", "Hy4-Flash", "auto", "deepseek-v4.1-flash-1214", "qwen3.8-flash", "spark-x2.6"],
     `静态表条目不对：${ids.join(", ")}`,
   )
   // 静态表里不许出现 image 型条目
@@ -230,8 +230,8 @@ test("config() 未登录也声明了模型（否则卡片显示 0 models）", as
 test("静态表里的上下文是实测值，不是占位（1M 档不许被「保守填小」）", async () => {
   const models = staticModels()
   // 2026-12-03：上游 2.0.0 又下发了 dated，id 换成 v4.1
-  assert.equal(models["deepseek-v4.1-flash-1017"].limit.context, 1_048_576)
-  assert.equal(models["deepseek-v4.1-flash-1017"].limit.output, 384_000)
+  assert.equal(models["deepseek-v4.1-flash-1214"].limit.context, 1_000_000)
+  assert.equal(models["deepseek-v4.1-flash-1214"].limit.output, 393_216)
   assert.equal(models["Hy4-Flash"].limit.context, 1_000_000)
   assert.ok(models.auto, "auto 也要在（上游有时不下发它）")
 })

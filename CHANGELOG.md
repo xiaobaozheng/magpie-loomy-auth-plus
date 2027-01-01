@@ -3,6 +3,18 @@
 > 每个版本一节，**一条一行**，说用户能感知的变化。
 > 格式与发布流程见 [magpie-plugin-scaffold](https://github.com/Johorion/magpie-plugin-scaffold) 的 [UPDATING.md](https://github.com/Johorion/magpie-plugin-scaffold/blob/main/UPDATING.md)。
 
+## 0.5.8-fork.16 — 未发布
+
+- 本机 Loomy 2.0 正在运行且登录同一账号时，聊天自动改用客户端当前 session、设备令牌、设备号和 `loomy-native.node` 签名 `traceparent`；无客户端或不同账号继续走原纯网络路径。支持自定义安装目录和 `LOOMY_NATIVE_SIGNING=0` 回滚。
+- 聊天严格遵守上游 `Retry-After` / `guard-retry-after-ms`：不再在要求等待 60 秒时约 5 秒提前重试；繁忙型 503/429 无等待头时只短冷却 8 秒。
+- 冷却检查移入聊天与积分查询的账号队列内部：已经排队的请求在真正出站前再次检查，429 后零出站；查询响应也整段串行处理，较晚的成功响应不会清掉新冷却。
+
+## 0.5.8-fork.15 — 未发布
+
+- DeepSeek Flash 的静态入口更新至 1214，已有 Loomy 配置也会补全缺失的默认模型。实时目录可读取嵌套限额并保留历史快照。
+- DeepSeek Flash 聊天适配输出上限和推理档位，带查询参数的请求也能获得聊天追踪头。
+- 聊天接口在 HTTP 200 中返回业务拒绝时，Magpie 会收到明确的 401 或 502。
+
 ## 0.5.8-fork.14 — 2026-12-22
 
 **发布：首次发布到 npm（`magpie-loomy-auth-plus@0.5.8-fork.14`）**

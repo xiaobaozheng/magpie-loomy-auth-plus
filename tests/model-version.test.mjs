@@ -1,26 +1,5 @@
-// Loomy · 固定 DeepSeek 1017 的离线回归测试
-//
-// 背景（2026-12-03 上游 2.0.0 目录实测）：`GET /api/v1/models` 又**同时**下发了
-// 两条 DeepSeek 条目，但 dated 那条的 id 换了（v4 → v4.1）：
-//
-//   DeepSeek-V4.1-Flash        「DeepSeek V4.1 Flash」      未固定裸名
-//   deepseek-v4.1-flash-1017   「DeepSeek V4.1 Flash 1017」 dated（2.0.0 起）
-//
-// 历史（2026-11-15，同一端点，旧 id）：
-//
-//   DeepSeek-V4.1-Flash      「DeepSeek V4.1 Flash(x2.0)」       created 2026-09-14  未固定裸名
-//   deepseek-v4-flash-1017   「DeepSeek V4.1 Flash 1017(x2.0)」  created 2026-10-20  dated 1017
-//
-// 裸名不带快照日期，上游可以重新指向其它快照，因此不作为固定 1017 选项。
-// magpie 侧的 `modelIDs` / `modelNames` / 路由组名也只是展示与统计别名，不是快照锁。
-//
-// ⇒ 固定版本只认 dated id：可选目录里 DeepSeek 只有 `deepseek-v4-flash-1017`，
-//   裸名不许出现；活目录里上游仍在下发裸名，必须显式跳过，且**不许**被
-//   static fallback 的「补回静态条目」逻辑重新加回菜单。
-//
-// 本文件是**全线离线**回归：`liveModels` 的 fetcher 全部注入桩，
-// 不发任何真实请求、不读凭据、不消费额度。判据（旧实现必须红）：
-//   node --test tests/model-version.test.mjs
+// Loomy · DeepSeek 固定版本与实时目录的离线回归。
+// 1214 对齐 magpie-loomy 0.3.0 静态表。历史版本与裸名由模拟目录分别覆盖。
 
 import { test } from "node:test"
 import assert from "node:assert/strict"
@@ -30,13 +9,13 @@ import { _internal } from "../index.mjs"
 const { staticModels, liveModels } = _internal
 
 /** 上游的固定日期 id —— 它自己就是出站 `model` 字符串，写死在名字里的快照。 */
-const DATED = "deepseek-v4.1-flash-1017"
+const DATED = "deepseek-v4.1-flash-1214"
 /** 上游的未固定裸名 —— **不作为选项**（同一 id 可能落到旧快照）。 */
 const ALIAS = "DeepSeek-V4.1-Flash"
 
-/** 两条 DeepSeek 条目的实测值相同（2026-11-15 上游目录）。 */
-const CONTEXT = 1_048_576
-const OUTPUT = 384_000
+/** 对应 1214 离线兜底值。 */
+const CONTEXT = 1_000_000
+const OUTPUT = 393_216
 
 /**
  * 裸名不许以任何形态回到可选目录里。
@@ -85,8 +64,35 @@ const upstreamRow = (id, name, extra = {}) => ({
 
 /** 上游仍在下发的裸名行（未固定裸名）。 */
 const ALIAS_ROW = upstreamRow(ALIAS, "DeepSeek V4.1 Flash(x2.0)")
-/** 上游的 dated 1017 行 —— 唯一该进的选项。 */
-const DATED_ROW = upstreamRow(DATED, "DeepSeek V4.1 Flash 1017(x2.0)")
+/** 上游的 dated 1214 行 —— 唯一该进的选项。 */
+const DATED_ROW = upstreamRow(DATED, "DeepSeek V4.1 Flash 1214(x2.0)")
+
+test("历史快照与小写裸名同时出现时保留实际下发的版本", async () => {
+  for (const id of ["deepseek-v4.1-flash-1017", "deepseek-v4-flash-1017"]) {
+    const rows = [upstreamRow(ALIAS.toLowerCase(), ALIAS), upstreamRow(id, id)]
+    const models = await liveModels("offline", staticModels(), catalogFetcher(rows))
+    assertNoAlias(models, id)
+    assert.equal(models[id].api.id, id)
+    assert.equal(models[DATED], undefined)
+  }
+})
+
+test("精简目录使用嵌套限额，缺省能力按同一版本补齐，显式关闭优先", async () => {
+  const row = { id: DATED, display_name: "Flash 1214", limit: { context: 900_000, output: 300_000 } }
+  const models = await liveModels("offline", staticModels(), catalogFetcher([row]))
+  assert.equal(models[DATED].name, row.display_name)
+  assert.deepEqual(models[DATED].limit, row.limit)
+  assert.equal(models[DATED].capabilities.input.image, true)
+  assert.equal(models[DATED].capabilities.reasoning, true)
+
+  const caps = { vision: false, reasoning: false, function_calling: false }
+  const updated = { ...row, max_tokens: 120_000, capabilities: caps }
+  const next = await liveModels("offline", staticModels(), catalogFetcher([updated]))
+  assert.equal(next[DATED].limit.output, 120_000)
+  assert.equal(next[DATED].capabilities.input.image, false)
+  assert.equal(next[DATED].capabilities.reasoning, false)
+  assert.equal(next[DATED].capabilities.toolcall, false)
+})
 
 /**
  * 完全离线的 fetcher：只认模型目录端点，别的 URL 直接报错。
@@ -128,7 +134,7 @@ test("静态表：出站 api.id 就是当前 dated —— 不许指向历史 id"
 test("静态表：展示名写清快照、不带倍率文本", () => {
   const m = staticModels()[DATED]
   assert.match(m.name, /deepseek/i, `展示名不对：${m.name}`)
-  assert.match(m.name, /1017/, `展示名要能看出是 1017 快照：${m.name}`)
+  assert.match(m.name, /1214/, `展示名要能看出是 1214 快照：${m.name}`)
   assert.equal(/[（(]/.test(m.name), false, `展示名里还带着倍率文本：${m.name}`)
 })
 
@@ -140,8 +146,8 @@ test("静态表：上下文/输出/视觉/工具/倍率是实测值，不是猜�
   assert.equal(m.capabilities.attachment, true, "上游 capabilities.vision = true")
   assert.equal(m.capabilities.input.image, true)
   assert.equal(m.capabilities.toolcall, true, "上游 capabilities.function_calling = true")
-  assert.equal(m.rate, "x2.0", "倍率取自上游展示名尾部 (x2.0)")
-  assert.equal(m.free, false, "x2.0 是收费档，不是 free")
+  assert.equal(m.rate, undefined, "1214 静态目录不沿用旧版倍率")
+  assert.equal(m.free, false, "未知倍率不能标为免费")
   for (const effort of ["none", "low", "medium", "high", "xhigh"]) {
     assert.ok(effort in m.variants, `缺推理档位 ${effort}：${Object.keys(m.variants).join(", ")}`)
   }
@@ -183,7 +189,7 @@ test("活目录：上游同时下发裸名与 dated 时，裸名被过滤、date
   assert.ok(m, `${DATED} 被漏掉了：${Object.keys(models).join(", ")}`)
   assert.equal(m.id, DATED)
   assert.equal(m.api.id, DATED, "出站 model 必须是 dated，不能回落成裸名")
-  assert.equal(m.name, "DeepSeek V4.1 Flash 1017", "展示名要保留上游的 1017（倍率已剥到 rate）")
+  assert.equal(m.name, "DeepSeek V4.1 Flash 1214", "展示名要保留上游的 1214（倍率已剥到 rate）")
   assert.equal(m.limit.context, CONTEXT)
   assert.equal(m.limit.output, OUTPUT)
   assert.equal(m.capabilities.input.image, true)

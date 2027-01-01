@@ -133,7 +133,7 @@ const clampNum = (n, lo, hi) => Math.min(Math.max(n, lo), hi)
  * ⚠ 这个值要写回响应头的 `Retry-After` 交给宿主，宿主才会按 ~N 分钟冷却账号，
  *   而不是「拿不到时长 → 按到次日重置罚一天」。
  */
-export function hostRetryAfterSeconds(response, { fallbackSeconds = 120, maxSeconds = 3600, now = Date.now } = {}) {
+export function hostRetryAfterSeconds(response, { fallbackSeconds = 120, maxSeconds = 6 * 3600, now = Date.now } = {}) {
   const h = response?.headers
   const guard = h?.get?.("guard-retry-after-ms")?.trim()
   if (guard && /^\d+$/.test(guard)) return clampNum(Math.ceil(Number(guard) / 1000), 1, maxSeconds)
@@ -150,9 +150,19 @@ export function hostRetryAfterSeconds(response, { fallbackSeconds = 120, maxSeco
  * 内部冷却用的毫秒版（读同一来源，封顶 maxMs 防止一个头把号冻太久）。
  * Loomy 实测 429 到恢复约 83 秒；没有头时默认 90 秒。
  */
-export function retryAfterMs(response, { now = Date.now, fallbackMs = 90_000, maxMs = 10 * 60_000 } = {}) {
+export function retryAfterMs(response, { now = Date.now, fallbackMs = 90_000, maxMs = 6 * 3600_000 } = {}) {
   const seconds = hostRetryAfterSeconds(response, { fallbackSeconds: fallbackMs / 1000, maxSeconds: maxMs / 1000, now })
   return clampNum(Math.round(seconds * 1000), 0, maxMs)
+}
+
+/** 上游是否明确给了等待时间；没有时调用方可以按错误类型选择短退避。 */
+export function hasUpstreamRetryAfter(response) {
+  const h = response?.headers
+  const guard = h?.get?.("guard-retry-after-ms")?.trim()
+  if (guard && /^\d+$/.test(guard)) return true
+  const raw = h?.get?.("retry-after")?.trim()
+  if (!raw) return false
+  return /^\d+$/.test(raw) || Number.isFinite(Date.parse(raw))
 }
 
 /**

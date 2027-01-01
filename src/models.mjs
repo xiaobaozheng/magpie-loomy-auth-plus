@@ -1,8 +1,7 @@
 // Loomy · 模型目录（静态兜底表 + 实测拉取）
 //
-// ⚠ 静态表里的数字**全部来自实测**（`GET /api/v1/models`，2026-10-26；
-//   DeepSeek dated 条目复核于 2026-11-15；倍率与「哪些还在目录里」复核于 2026-11-20），
-//   不是照抄文档，也不是「看起来差不多」：
+// 下表记录 2026-10 至 2026-11 的历史目录。当前 DeepSeek 1214 的静态限额
+// 取自 magpie-loomy 0.3.0，实时目录的同名字段优先。
 //
 //   ⚠ 2026-11-20 上游目录变化（实测）：Spark-X2.6 从「限时免费 x0.0」变成 **x2.5 收费**，
 //     并且成了上游的默认模型（`is_default_model` / `is_default_small_model`）；
@@ -23,7 +22,7 @@
 //   mimo-v2.5               1048576  131072   同上                         ✓        ✓        ✓
 //   auto                          —       —   无 thinking_config           ✗        ✗        ✗
 //
-// ⚠ DeepSeek 的 id 是 **dated** 的 `deepseek-v4-flash-1017`，不是裸名。
+// 历史上 DeepSeek 的固定 id 是 `deepseek-v4-flash-1017`，不是裸名。
 //   2026-11-15 实测 `GET /api/v1/models` 同时下发两条 DeepSeek 对话条目（其余字段一致）：
 //
 //   id                       name                            created
@@ -33,7 +32,7 @@
 //   两条的 context/output/视觉/工具/倍率完全一样（1,048,576 / 384,000 / ✓ / ✓ / x2.0），
 //   差异在于 ID 是否带快照日期。**选 dated 的原因**：裸名不含快照日期，上游可以重新
 //   指向其它快照，不适合用来承诺固定版本；dated ID 明确请求 1017，而本插件把 `api.id`
-//   原样出站、不改写 `body.model`，因此静态与实时目录都只提供这一条 DeepSeek。
+//   原样出站，版本选择在目录生成时完成。
 //
 //   ⚠ **2026-12-01 上游变了**：`GET /api/v1/models` 不再下发 dated
 //   `deepseek-v4-flash-1017`，只剩下裸名 `DeepSeek-V4.1-Flash`；此时再请求 dated，
@@ -68,7 +67,7 @@ const API_URL = `${INTEGRATION_BASE}/api/v1`
 /**
  * 上游 DeepSeek 的**裸名（未固定 ID）**：不固定快照，同一个 id 随时可能被上游指到
  * 其它 dated 快照。**未固定裸名可能落到旧快照，不作为选项** ——
- * 静态表只收录 dated（见 `DEEPSEEK_DATED_ID`），`liveModels` 遍历实时目录时跳过它。
+ * 有固定快照时隐藏裸名，仅有裸名时保留该入口。
  */
 const DEEPSEEK_ALIAS_ID = "DeepSeek-V4.1-Flash"
 
@@ -78,10 +77,11 @@ const DEEPSEEK_ALIAS_ID = "DeepSeek-V4.1-Flash"
  * ⚠ 这个 id **换过**，所以做成清单而不是单值：
  *   - 2026-10-20 起：`deepseek-v4-flash-1017`   （v4）
  *   - 2026-12-03 起：`deepseek-v4.1-flash-1017` （v4.1，随 2.0.0 一起换的）
+ *   - magpie-loomy 0.3.0 静态表采用 deepseek-v4.1-flash-1214。
  * 判断「上游有没有 dated 可选」要认整张清单，不能死认某一个历史 id ——
  * 否则上游换一次 id，插件就会误判成「只有裸名」，把新的固定版入口藏起来。
  */
-const DEEPSEEK_DATED_IDS = ["deepseek-v4.1-flash-1017", "deepseek-v4-flash-1017"]
+const DEEPSEEK_DATED_IDS = ["deepseek-v4.1-flash-1214", "deepseek-v4.1-flash-1017", "deepseek-v4-flash-1017"]
 
 /** 当前优先承诺的那一条（清单里最新的）。 */
 const DEEPSEEK_DATED_ID = DEEPSEEK_DATED_IDS[0]
@@ -94,7 +94,7 @@ function isDatedDeepSeek(id) {
 
 /** 实测快照：[id, 展示名, context, output, 有无视觉, 有无工具]，efforts 统一为上游那 5 档 */
 /**
- * 静态兜底表 —— **只放上游确认还在的条目**（2026-12-03 目录实测）。
+ * 静态兜底表以 2026-12-03 目录为基础，DeepSeek 更新至 1214。
  *
  * ⚠ 这里少放一条的代价 = 未登录时菜单少一项；多放一条已下架的代价 =
  *   用户选中后请求 200 但模型被静默换掉。所以宁可少放。
@@ -106,7 +106,7 @@ function isDatedDeepSeek(id) {
  */
 const SNAPSHOT = [
   ["spark-x2.6", "Spark X2.6", 1_048_576, 131_072, false, true],
-  [DEEPSEEK_DATED_ID, "DeepSeek V4.1 Flash 1017", 1_048_576, 384_000, true, true],
+  [DEEPSEEK_DATED_ID, "DeepSeek V4.1 Flash 1214", 1_000_000, 393_216, true, true],
   ["Hy4-Flash", "Hy4 Flash", 1_000_000, 64_000, true, true],
   ["GLM-5.3-Flash", "GLM 5.3 Flash", 1_048_576, 131_072, true, true],
   ["qwen3.8-flash", "qwen 3.8 flash", 1_000_000, 131_072, true, true],
@@ -126,7 +126,6 @@ const EFFORTS = ["none", "low", "medium", "high", "xhigh"]
  */
 const RATE_HINT = {
   "spark-x2.6": "(x2.5)",
-  [DEEPSEEK_DATED_ID]: "(x2.0)",
   "GLM-5.3-Flash": "(x0.8)",
   "qwen3.8-flash": "(x0.8)",
 }
@@ -169,7 +168,7 @@ export function staticModels() {
  * （不要标 `magpie.fellBack`：局部成功时标了 magpie 会整份丢弃）。
  */
 export async function liveModels(session, fallback, fetcher = fetch) {
-  const rows = await fetchModels(session, fetcher)
+  const rows = await fetchModels(session, fetcher, fallback)
   if (!rows.length) return fallback
   // 两条 DeepSeek 条目**同时存在**时才优先 dated；只剩裸名时裸名就是唯一可用入口。
   // ⚠ 2026-12-03 起上游又下发了 dated，但 id 换成了 `deepseek-v4.1-flash-1017`
@@ -181,7 +180,7 @@ export async function liveModels(session, fallback, fetcher = fetch) {
     // 两条都在：dated 固定快照，裸名可能漂移，跳过裸名。
     // 只剩裸名（2026-12-01 起的上游）：收下它，否则菜单里只剩下一个已被移除、
     // 选中就会被上游静默回退到 spark-x2.6 的 dated id。
-    if (hasDated && row.id === DEEPSEEK_ALIAS_ID) continue
+    if (hasDated && row.id.toLowerCase() === DEEPSEEK_ALIAS_ID.toLowerCase()) continue
     const base = fallback[row.id]
     out[row.id] = modelShape(row, {
       api: { url: API_URL, npm: NPM },
