@@ -10,7 +10,7 @@
 import { _pure } from "./pure.mjs"
 import { secrets, traceId } from "./crypto.mjs"
 import { recordUsageRequest } from "./usage-request-log.mjs"
-import { createCooldown, createPacer, createRateBudget } from "./pacing.mjs"
+import { createCooldown, createPacer, createRateBudget, hasUpstreamRetryAfter, retryAfterMs } from "./pacing.mjs"
 import {
   APP_ID,
   AUTH_ERROR_CODES,
@@ -22,8 +22,6 @@ import {
   INTEGRATION_BASE,
   LEDGER_MAX_PAGES,
   LEDGER_PAGE_SIZE,
-  QUERY_COOLDOWN_BASE_MS,
-  QUERY_COOLDOWN_MAX_MS,
   REQUEST_TIMEOUT_MS,
   XFYUN_ACCOUNT_BASE,
 } from "./constants.mjs"
@@ -99,48 +97,18 @@ export function shouldPaceQuery(fetcher) {
 
 // ── 查询通道的限流冷却（429 / 403 / 503）────────────────────────────────
 //
-// 节奏器只能让「平峰的突发」不那么像脚本，挡不住「已经被风控盯上」这件事：
-// 一旦上游开始回 429，再按 60 秒轮询就是每 60 秒主动再撞一次，`clearUsageCache()`
-// 还会把它变成「立刻再撞一次」。上游的惩罚窗口实测长达几分钟到几十分钟，
-// 所以这里给查询通道补上和 `src/chat.mjs` 同构的冷却表：撞一次就按账号冻结，
-// 冷却期内**零出站**。
-//
-// 与聊天通道的区别只有一处：查询失败的调用方不需要"重试到成功"，它需要
-// **一个能落地的旧读数**。所以冷却期内的失败带上 `stale: true`，调用方据此
-// 复用上次成功的读数，而不是把界面刷成"查询失败"。
+// 只在**上游明确给出等待时间**（`guard-retry-after-ms` 或 `Retry-After`）时冻结
+// 这个账号；上游没给就不在本地发明暂停时长。是否暂停、暂停多久都由上游决定。
+// 冷却期内零出站，失败带 `stale: true`，调用方沿用上次成功的读数。
 //
 // ⚠ 冷却与节奏器的启用条件不同：节奏器只在真实 fetch 时启用（单测 stub 不该被
 //   900ms 拖慢），冷却是**语义**的一部分，stub 也要照做，否则单测测不到它。
 const QUERY_COOLDOWN = process.env.LOOMY_QUERY_COOLDOWN !== "0"
 const queryCooldown = createCooldown()
-// session → 连续被限流的次数。成功一次就清零，所以「偶尔撞一次」永远是 90 秒起。
-const queryThrottleStreak = new Map()
-
-/** 第 n 次连续限流的基准冷却：90s × 2^(n-1)，20 分钟封顶（未加抖动）。 */
-export function queryCooldownHoldMs(streak) {
-  const n = Math.max(1, Number(streak) || 1)
-  return Math.min(QUERY_COOLDOWN_MAX_MS, QUERY_COOLDOWN_BASE_MS * 2 ** (n - 1))
-}
-
-/**
- * 实际冻结时长：基准值 × 全抖动 `random(0.5, 1.0)`。
- *
- * 为什么要抖动：多账号被同一个封禁动作带进冷却时，固定时长会让它们的
- * 恢复时刻又对齐成同一秒 —— 把"齐发"从限流前搬到限流后，等于没修。
- */
-export function queryCooldownMs(streak, { random = Math.random } = {}) {
-  const hold = queryCooldownHoldMs(streak)
-  return Math.round(hold * (0.5 + random() * 0.5))
-}
 
 /** 这个账号还要冷却多久（毫秒）；0 = 可以出站。卡片「限流中」也用它。 */
 export function queryCoolingFor(session) {
   return QUERY_COOLDOWN ? queryCooldown.waitFor(String(session ?? "")) : 0
-}
-
-/** 连续限流次数（成功即清零）；单测用它断言退避有没有真的复位。 */
-export function queryThrottleCount(session) {
-  return queryThrottleStreak.get(String(session ?? "")) ?? 0
 }
 
 // ── 业务日滚过后的错峰 ────────────────────────────────────────────────
@@ -234,7 +202,7 @@ export async function tokenRequest(method, pathAndQuery, session, body, what, fe
       if (json !== null && isAuthErrorCode(businessCode(json))) throw signInExpired(message || `${what}：登录已失效`)
       // 429 / 403 / 503 都是「上游在拒绝这个账号的查询」，不是请求内容错了：
       // 退避计数 +1、按账号冻结，并把失败标成 stale（这次没有可信的新读数）。
-      if (isThrottleStatus(res.status)) throw noteThrottle(key, res.status, what, message)
+      if (isThrottleStatus(res.status)) throw noteThrottle(key, res, res.status, what, message)
       throw httpError(res.status, `${what}返回 HTTP ${res.status}${message ? `：${message}` : ""}`)
     }
     if (json === null) throw httpError(502, `${what}失败：响应不是 JSON`)
@@ -245,7 +213,6 @@ export async function tokenRequest(method, pathAndQuery, session, body, what, fe
       ensureSuccess(json, what)
     }
     // 一次完整成功就清零：退避按「连续被限流」计，不按历史累计。
-    queryThrottleStreak.delete(key)
     queryCooldown.clear(key)
     return unwrap(json)
   }
@@ -281,12 +248,11 @@ const THROTTLE_REASON = { 429: "被上游限流", 403: "被上游风控拒绝", 
  *   （既不退避也不换号），而这个错其实是「等一会儿就好的」。上游原状态码留在
  *   `upstreamStatus` 里给人看，**不进文案** —— 宿主的目录回退逻辑会按文案里的
  *   `401|403` 判定「登录失效」，把一次限流说成要重新登录就太误导了。
+ * ⚠ 只有上游明确给了等待时间才冻结账号；没有就立刻把错误交回宿主决定。
  */
-function noteThrottle(key, upstreamStatus, what, message) {
-  const streak = (queryThrottleStreak.get(key) ?? 0) + 1
-  queryThrottleStreak.set(key, streak)
-  const hold = queryCooldownMs(streak)
-  queryCooldown.hold(key, hold)
+function noteThrottle(key, res, upstreamStatus, what, message) {
+  const hold = hasUpstreamRetryAfter(res) ? retryAfterMs(res) : 0
+  if (hold > 0 && QUERY_COOLDOWN) queryCooldown.hold(key, hold)
   const reason = `${THROTTLE_REASON[upstreamStatus] ?? "被上游限流"}${message ? `：${message}` : ""}`
   return throttledError(what, reason, hold, upstreamStatus)
 }
@@ -296,8 +262,8 @@ function noteThrottle(key, upstreamStatus, what, message) {
  * 手上的旧读数仍然有效，别把它当「查询失败」清掉。
  */
 function throttledError(what, reason, holdMs, upstreamStatus) {
-  const seconds = Math.max(1, Math.ceil(holdMs / 1000))
-  const error = Object.assign(new Error(`${what}：${reason}，${seconds} 秒内不再重试`), {
+  const wait = holdMs > 0 ? `，${Math.max(1, Math.ceil(holdMs / 1000))} 秒内不再重试` : ""
+  const error = Object.assign(new Error(`${what}：${reason}${wait}`), {
     status: 429,
     code: ERROR_CODES.rateLimited,
     stale: true,

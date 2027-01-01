@@ -138,15 +138,16 @@ test("选项说明读取宿主开关时不会递归（optionValue → optionsOf 
   assert.match(option?.description ?? "", /^今日 \d+ 次 · 本小时 \d+ 次 · 累计 \d+ 次/)
 })
 
-test("三种纯网络登录方式都在（微信扫码 / 短信 / 粘贴，均不读本机客户端）", async () => {
+test("五种登录方式都在，且网页登录排在第一位", async () => {
   const plugin = await LoomyAuthPlugin({ client: {} })
-  assert.equal(plugin.auth.methods.length, 4)
+  assert.equal(plugin.auth.methods.length, 5)
+  assert.equal(plugin.auth.methods[0].label, "网页登录（隔离浏览器，自动完成）")
   for (const method of plugin.auth.methods) {
   }
 
   for (const method of plugin.auth.methods) {
-    if (method.label.includes("微信")) {
-      // 微信扫码 authorize 会起本地二维码服务器 + 真实拉微信授权页，单测不调它（会挂 5 分钟）；
+    if (method.label.includes("微信") || method.label.includes("网页登录")) {
+      // 微信扫码 / 网页登录 authorize 都会发起真实网络请求，单测不调它；
       // 这里只确认方法形态正确，真实扫码由人验证。
       assert.equal(method.type, "oauth")
       assert.equal(typeof method.authorize, "function")

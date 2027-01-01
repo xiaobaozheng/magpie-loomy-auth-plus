@@ -87,6 +87,10 @@ import {
 import { chatFetch } from "./src/chat.mjs"
 import { createTeamModeController } from "./src/team-mode.mjs"
 import { startWechatLogin, openBrowser } from "./src/wx-login.mjs"
+import { findBrowser, openIsolatedLogin } from "./src/web/browser.mjs"
+import { startWebLogin, completeWebLogin } from "./src/web/login.mjs"
+import { rememberDeviceToken, warmDeviceToken } from "./src/web/device-token.mjs"
+import { resolveDeviceId } from "./src/web/device-id.mjs"
 import { inviteCandidates, ownerTag, rememberInviteCodes } from "./src/invite-store.mjs"
 import { loadRewardAttempts, rememberRewardAttempt } from "./src/reward-store.mjs"
 import { createOnboardingCache } from "./src/onboarding-cache.mjs"
@@ -557,6 +561,83 @@ export const LoomyAuthPlugin = async ({ client, magpie } = {}) => {
 
       // ═══ ② 登录 ═══════════════════════════════════════════════════
       methods: [
+        {
+          type: "oauth",
+          label: "网页登录（隔离浏览器，自动完成）",
+          authorize: async () => {
+            try {
+              const pending = await startWebLogin()
+              return {
+                url: pending.authorizeUrl,
+                // 插件自己起一次性隔离浏览器（全新 temp profile），宿主不要再开默认浏览器。
+                opened: true,
+                method: "auto",
+                instructions:
+                  "已打开一次性隔离浏览器（全新 profile，不碰你日常浏览器的 Cookie）：用微信扫码或手机验证码登录，并勾选同意协议（含设备风险识别授权，用于生成设备令牌）。登录完成后插件会自动继续，无需复制/粘贴。",
+                callback: async (_url, _input, signal) => {
+                  try {
+                    const browser = findBrowser()
+                    if (!browser) {
+                      return {
+                        type: "failed",
+                        error:
+                          "没有找到可用的 Chromium 内核浏览器（Chrome / Edge / 360 / QQ 浏览器都行）。请装一个再试。",
+                      }
+                    }
+                    const { url: callbackUrl } = await openIsolatedLogin({
+                      browser,
+                      url: pending.authorizeUrl,
+                      timeoutMs: 5 * 60_000,
+                      signal,
+                    })
+                    const out = await completeWebLogin({ pending, callbackUrl })
+                    if (out.deviceToken) {
+                      rememberDeviceToken(out.cookie, out.deviceToken, out.deviceTokenExpiresAt)
+                    } else {
+                      warmDeviceToken({ metadata: { websiteCookie: out.cookie } })
+                    }
+                    let patch = {}
+                    try {
+                      patch = await settleNewAccount(out.session)
+                    } catch {
+                      // 额度初始化失败不阻塞登录；usage 刷新时会自己补。
+                    }
+                    const uid = out.userId || ""
+                    const nickname = String(out.nickname || "").trim()
+                    return {
+                      type: "success",
+                      access: out.session,
+                      refresh: "",
+                      expires: Number(out.expiresAt) > 0 ? out.expiresAt : Date.now() + SESSION_TTL_MS,
+                      accountId: nickname || `Loomy 网页 ···${String(uid || out.session).slice(-4)}`,
+                      ...(nickname ? { name: nickname } : {}),
+                      ...(out.headpic ? { avatar: out.headpic } : {}),
+                      ...(uid ? { uid } : {}),
+                      ...(out.phone ? { phone: out.phone } : {}),
+                      source: "web",
+                      metadata: {
+                        userId: uid,
+                        phone: out.phone || "",
+                        ...(nickname ? { nickname } : {}),
+                        ...(out.headpic ? { headpic: out.headpic } : {}),
+                        websiteCookie: out.cookie,
+                        ...(out.deviceToken
+                          ? { deviceToken: out.deviceToken, deviceTokenExpiresAt: out.deviceTokenExpiresAt }
+                          : {}),
+                        deviceId: resolveDeviceId(),
+                      },
+                      ...patch,
+                    }
+                  } catch (error) {
+                    return { type: "failed", error: String(error?.message ?? error) }
+                  }
+                },
+              }
+            } catch (error) {
+              return { type: "failed", error: String(error?.message ?? error) }
+            }
+          },
+        },
         {
           type: "oauth",
           label: "微信扫码登录",

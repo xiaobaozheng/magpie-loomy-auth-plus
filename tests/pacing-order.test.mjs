@@ -68,7 +68,7 @@ test("聊天：限流后已排队的第二个请求在真正出队时再次检�
   })
 })
 
-test("聊天：繁忙 503 只短暂冷却，不在插件内提前重发", async () => {
+test("聊天：繁忙 503 没有上游等待头时不本地暂停，也不伪造 Retry-After", async () => {
   const session = `busy-${randomBytes(8).toString("hex")}`
   let calls = 0
   await withFetch(async () => {
@@ -86,21 +86,21 @@ test("聊天：繁忙 503 只短暂冷却，不在插件内提前重发", async 
     })
     const first = await run()
     assert.equal(first.status, 503)
-    assert.equal(first.headers.get("retry-after"), "8")
+    assert.equal(first.headers.get("retry-after"), null, "上游没给就不许编冷却时长")
     const second = await run()
-    assert.equal(second.status, 429)
-    assert.equal(calls, 1, "插件不得绕过自己刚设的短暂冷却")
+    assert.equal(second.status, 503)
+    assert.equal(calls, 2, "由上游决定是否继续拒绝，插件不替它暂停")
   })
 })
 
-test("查询：并发排队时，429 后的后一个请求真正出队前发现冷却并零出站", async () => {
+test("查询：上游给了 Retry-After 时，已排队的后一个请求出队前发现冷却并零出站", async () => {
   const session = randomBytes(16).toString("hex")
   let calls = 0
   const fetcher = async () => {
     calls += 1
     return new Response(JSON.stringify({ code: "100005", desc: "请求过于频繁" }), {
       status: 429,
-      headers: { "content-type": "application/json" },
+      headers: { "content-type": "application/json", "retry-after": "60" },
     })
   }
   await withFetch(fetcher, async () => {

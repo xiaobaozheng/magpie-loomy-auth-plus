@@ -28,18 +28,22 @@ test("预算按账号分道：一个账号排队不影响另一个", async () =>
 
 // ── 查询通道的限流退避（R2）：预算之外还要「撞了一次就先停」 ──────────────
 //
-// 令牌桶管得住匀速，管不住「已经被限流还照常轮询」。这两个用例只锁两件事：
-// 冷却期内**零出站**、成功后退避归零 —— 细节（档位/抖动/错峰）在
-// tests/query-cooldown.test.mjs。
+// 令牌桶管得住匀速；这里锁住「上游明确要求等待时冷却期内零出站、别的账号不受连坐」。
+// 细节（上游等待头的解析、跨日错峰）在 tests/query-cooldown.test.mjs。
 
 const jsonRes = (body, status = 200) =>
   new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } })
 
-test("查询通道：撞 429 后同账号的后续请求不再出站（冷却中 calls 不变）", async () => {
+test("查询通道：上游给了 Retry-After 后同账号的后续请求不再出站（冷却中 calls 不变）", async () => {
   let calls = 0
   const fetcher = async () => {
     calls += 1
-    return calls === 1 ? jsonRes({ code: "100005", desc: "请求过于频繁" }, 429) : jsonRes({ code: "000000", data: { balance: 1 } })
+    return calls === 1
+      ? new Response(JSON.stringify({ code: "100005", desc: "请求过于频繁" }), {
+          status: 429,
+          headers: { "content-type": "application/json", "retry-after": "60" },
+        })
+      : jsonRes({ code: "000000", data: { balance: 1 } })
   }
   const session = "rate-budget-cooldown-session"
 

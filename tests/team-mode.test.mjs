@@ -227,5 +227,5 @@ test("用户拨动开关时不受 TTL 限制，立刻联网下发", async () => 
 test("旧宿主隐藏设置（无 magpie → options 为空）", async () => {
   const p = await LoomyAuthPlugin({})
   assert.deepEqual(p.auth.options, [])
-  assert.equal(p.auth.methods.length, 4) // 微信扫码 / 短信 / 本机客户端自动导入 / 粘贴
+  assert.equal(p.auth.methods.length, 5) // 网页登录 / 微信扫码 / 短信 / 本机客户端自动导入 / 粘贴
 })

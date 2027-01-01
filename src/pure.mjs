@@ -379,6 +379,7 @@ function fromRecord(rec) {
     accountId: typeof rec.accountId === "string" ? rec.accountId : "",
     uid: typeof rec.uid === "string" ? rec.uid : "",
     phone: typeof rec.phone === "string" ? rec.phone : "",
+    metadata: rec.metadata && typeof rec.metadata === "object" ? rec.metadata : {},
     dailyQuota: num(rec.dailyQuota, undefined),
     dailyCycleDate: typeof rec.dailyCycleDate === "string" && rec.dailyCycleDate.trim()
       ? rec.dailyCycleDate.trim()

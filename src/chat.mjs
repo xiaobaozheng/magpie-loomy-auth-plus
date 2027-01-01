@@ -27,10 +27,11 @@ import {
   createPacer,
   createRateBudget,
   retryAfterMs,
-  hostRetryAfterSeconds,
   hasUpstreamRetryAfter,
 } from "./pacing.mjs"
 import { desktopSignedRequest } from "./desktop/transport.mjs"
+import { WebSigningUnavailableError, webSignedRequest } from "./web/transport.mjs"
+import { observeDateHeader } from "./web/protocol.mjs"
 import { exhausted, dailyExhausted } from "./usage.mjs"
 
 const { businessCode, isAuthErrorCode, prefersTagFormat, rewriteImagesToTags } = _pure
@@ -189,19 +190,43 @@ export async function chatFetch({ input, init, credential, session, usageValue, 
   }
   const sessionKey = String(session ?? "")
   const pathname = new URL(target).pathname
+  const signedExtraHeaders = {}
+  for (const name of [
+    "chatid",
+    "msgid",
+    "turnid",
+    "x-loomy-request-id",
+    "x-loomy-request-purpose",
+    "invokeorigin",
+    "loomy-version",
+    "x-session-affinity",
+  ]) {
+    const value = incoming.get(name)
+    if (value) signedExtraHeaders[name] = value
+  }
 
   // 只有同一账号的本机 Loomy 2.0 正在运行且能提供设备令牌时才改走官方客户端
   // 形状；否则保持原请求头。每次重试都重新签名，时间、body 与 traceparent 都不过期。
   const headersFor = async (body) => {
     if (!isChat || !body) return incoming
-    const signed = await desktopSignedRequest({
+    const localSigned = await desktopSignedRequest({
       credential,
       session,
       method,
       pathname,
       body,
+      extraHeaders: signedExtraHeaders,
     })
-    return signed?.headers ?? incoming
+    if (localSigned) return localSigned.headers
+    const webSigned = await webSignedRequest({
+      credential,
+      session,
+      method,
+      pathname,
+      body,
+      extraHeaders: signedExtraHeaders,
+    })
+    return webSigned?.headers ?? incoming
   }
 
   const coolingResponse = (remainingMs) => {
@@ -216,13 +241,11 @@ export async function chatFetch({ input, init, credential, session, usageValue, 
     }, { "retry-after": String(seconds) })
   }
 
-  // 忙碌型 503/429 与真正配额限流分开：前者只暂停数秒，后者默认 90 秒；
-  // 上游一旦明确给出 Retry-After，就完全按它来，不再用本地 3/5 秒提前重试。
+  // 暂停与否完全由上游决定：只有上游明确给出 `guard-retry-after-ms` /
+  // `Retry-After` 才本地冷却；没给就不发明时长，直接把响应交回宿主处理。
   const throttleHoldMs = async (res) => {
     if (hasUpstreamRetryAfter(res)) return retryAfterMs(res)
-    const said = await res.clone().text().catch(() => "")
-    if (/当前繁忙|繁忙|稍候|busy|overload|容量/i.test(said)) return 8_000
-    return res.status === 503 ? 8_000 : 90_000
+    return 0
   }
 
   // 冷却检查、签名、fetch 和记冷却都在同一条账号队列内完成。排队的请求真正
@@ -239,10 +262,13 @@ export async function chatFetch({ input, init, credential, session, usageValue, 
       body: body || undefined,
       signal,
     })
+    observeDateHeader(res)
     if (res.status === 429 || res.status === 503) {
       const holdMs = await throttleHoldMs(res)
-      loomyCooldown.hold(sessionKey, holdMs)
-      res = withRetryAfter(res, Math.max(1, Math.ceil(holdMs / 1000)))
+      if (holdMs > 0) {
+        loomyCooldown.hold(sessionKey, holdMs)
+        res = withRetryAfter(res, Math.max(1, Math.ceil(holdMs / 1000)))
+      }
     }
     return { response: res }
   })
@@ -262,6 +288,14 @@ export async function chatFetch({ input, init, credential, session, usageValue, 
   } catch (error) {
     // 只有**调用方**主动取消才往外抛；本插件自己的超时按上游失败处理（回 502）
     if (callerSignal?.aborted) throw error
+    if (error instanceof WebSigningUnavailableError) {
+      return jsonResponse(503, {
+        error: {
+          message: `Loomy 网页登录的设备签名不可用：${error.message}。请重新用“网页登录（隔离浏览器，自动完成）”登录后再试。`,
+          type: "api_error",
+        },
+      })
+    }
     return jsonResponse(502, {
       error: { message: `Loomy 请求失败：${error?.message ?? error}`, type: "api_error" },
     })
@@ -319,11 +353,10 @@ export async function chatFetch({ input, init, credential, session, usageValue, 
   const tooLong = await rewriteTooLongRefusal(response, bodyText.length)
   if (tooLong) return tooLong
 
-  // 429 / 503：把上游要求的等待时长写成标准 `Retry-After` 头交给宿主。
-  // 不写这一步，宿主拿不到时长 → 只能按「到次日重置」把账号罚一天，
-  // 于是一被限流就「8 个号只剩几个、越用越少」。写了就只冷却 ~N 分钟，自动回池。
-  if (response.status === 429 || response.status === 503) {
-    response = withRetryAfter(response, hostRetryAfterSeconds(response))
+  // 429 / 503：只有上游明确给了等待时长，才转成标准 `Retry-After` 交给宿主；
+  // 上游没给就不伪造冷却时长，让宿主按自己的策略处理。
+  if ((response.status === 429 || response.status === 503) && hasUpstreamRetryAfter(response)) {
+    response = withRetryAfter(response, retryAfterSecondsOf(response))
   }
 
   return response
@@ -515,6 +548,10 @@ function withRetryAfter(response, seconds) {
   } catch {
     return response
   }
+}
+
+function retryAfterSecondsOf(response) {
+  return Math.max(1, Math.ceil(retryAfterMs(response) / 1000))
 }
 
 export { businessCode, isAuthErrorCode, rewriteTooLongRefusal }
