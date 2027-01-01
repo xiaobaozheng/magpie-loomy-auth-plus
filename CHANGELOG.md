@@ -3,6 +3,10 @@
 > 每个版本一节，**一条一行**，说用户能感知的变化。
 > 格式与发布流程见 [magpie-plugin-scaffold](https://github.com/Johorion/magpie-plugin-scaffold) 的 [UPDATING.md](https://github.com/Johorion/magpie-plugin-scaffold/blob/main/UPDATING.md)。
 
+## 0.5.8-fork.18 — 未发布
+
+- 安装说明对齐 Pigman：新增 Add to magpie 按钮、设置页编号步骤和 `magpie plugin login loomy` / `magpie provider on loomy` 命令行写法；推荐直接从插件页或 npm 安装。
+
 ## 0.5.8-fork.17 — 未发布
 
 - 推荐登录改为「网页登录（隔离浏览器，自动完成）」：用一次性 Chromium 隔离浏览器完成微信扫码或手机验证码，自动换网站会话、设备令牌与 model session；无需安装 Loomy 客户端，需要本机有 Chrome / Edge / 360 / QQ 等 Chromium 内核浏览器。原有微信扫码、短信、本机客户端导入、粘贴 session 四种方式保留。
