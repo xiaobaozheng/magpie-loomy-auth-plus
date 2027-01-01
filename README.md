@@ -29,13 +29,34 @@
 | 查询日志 | 无 | `usage-requests.jsonl` + 统计，卡片与开关显示今日 / 本小时 / 累计次数（可关） |
 | 版本 | 0.5.7 | 0.5.8-fork.17 |
 
-## 安装
+## 在 magpie 里安装
+
+<p>
+  <a href="https://usemagpie.ai/p/magpie-loomy-auth-plus">
+    <picture>
+      <source media="(prefers-color-scheme: dark)" srcset="https://usemagpie.ai/img/add-to-magpie-light.svg">
+      <img src="https://usemagpie.ai/img/add-to-magpie.svg" alt="Add to magpie" width="176" height="40">
+    </picture>
+  </a>
+</p>
+
+点击上面的按钮会打开 magpie 的插件页并弹出 `magpie-loomy-auth-plus` 的详情，确认后点「安装」即可（链接本身不会自动安装）。
+
+1. 打开 magpie → **设置 → 插件 → 添加插件**
+2. 填入 npm 包名 `magpie-loomy-auth-plus`，或 GitHub 仓库地址 `https://github.com/xiaobaozheng/magpie-loomy-auth-plus`
+3. 装好后到 **设置 → 供应商**，启用 **讯飞 Loomy**
+4. 在该供应商下点 **添加账号**，选择 **网页登录（隔离浏览器，自动完成）**
+5. 在模型列表里选一个 `loomy/...` 模型即可开始对话
+
+命令行等价写法：
 
 ```bash
-magpie plugin add magpie-loomy-auth-plus                        # npm
-magpie plugin add github:xiaobaozheng/magpie-loomy-auth-plus    # 或直接从 GitHub 安装
-magpie plugin list            # 应看到 loomy (讯飞 Loomy)
+magpie plugin add magpie-loomy-auth-plus
+magpie plugin login loomy
+magpie provider on loomy
 ```
+
+如果是从本机源码安装，也可以在 magpie 里选择本地目录或填本地路径；更新后重新执行一次 `magpie plugin add` 覆盖即可。
 
 > 上游版是 [Johorion/magpie-loomy-auth](https://github.com/Johorion/magpie-loomy-auth)（npm `@johorion/magpie-loomy-auth`），不包含本仓库的改动。
 
