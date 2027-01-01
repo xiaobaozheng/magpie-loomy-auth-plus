@@ -534,14 +534,12 @@ export const LoomyAuthPlugin = async ({ client, magpie } = {}) => {
     // ═══ ① 声明 provider ═══════════════════════════════════════════
     config: async (cfg) => {
       cfg.provider ??= {}
-      // ⚠ 用 ??= ：不要覆盖用户在 plugins.json 里配的
-      cfg.provider[PROVIDER] ??= {
-        name: PROVIDER_NAME,
-        npm: NPM,
-        api: API_URL,
-        // ⚠ 未登录时也必须有内容，否则 magpie 显示 "0 models"
-        models: staticModels(),
-      }
+      const provider = cfg.provider[PROVIDER] ??= {}
+      provider.name ??= PROVIDER_NAME
+      provider.npm ??= NPM
+      provider.api ??= API_URL
+      // 宿主可能只预建了 provider。用户指定的同名模型优先。
+      provider.models = { ...staticModels(), ...provider.models }
     },
 
     auth: {
@@ -773,7 +771,7 @@ export const LoomyAuthPlugin = async ({ client, magpie } = {}) => {
             })
             const response = await call(current)
             noteChatOutcome(current.session, response)
-            if (response.status !== 401) return response
+            if (response.status !== 401 || response.headers.get("X-Magpie-Sign-In") === "expired") return response
             const renewed = await adoptDesktopSession(current, provider?.id ?? PROVIDER)
             if (!renewed) return response
             const retried = await call({ ...current, session: renewed })

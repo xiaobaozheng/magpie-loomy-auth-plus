@@ -1,14 +1,13 @@
 // Loomy · 请求接管（loader 的 fetch）
 //
-// 只做五件事，其余原样转发（上游本来就是 OpenAI 协议，不做协议转换）：
+// 聊天走 OpenAI 协议，对 DeepSeek Flash 适配输出上限、推理档位和存储参数。
 //
 //   ① 换成 Loomy 的 token 双头（AI SDK 发的 Bearer 是占位值，必须覆盖）
 //   ② 已知不吃 `image_url` 的模型（见 `prefersTagFormat`）：发送前就把
 //      `image_url` data URI 改写成 `<image_base64>` 标记
 //   ②' 图片格式兜底：模型名没命中判据、却仍因图片格式整条 400 时，
 //      把同一个 body 改写成标记形态**本地重发一次**（见 `IMAGE_FORMAT_SAID` / `taggedBody`）
-//   ③ HTTP 200 + 信封 `{code:"100002"}` 的失效响应 → 打上
-//      `X-Magpie-Sign-In: expired`（magpie 据此标记账号）
+//   ③ HTTP 200 中的业务拒绝转为 401 或 502，避免路由组将其计为成功。
 //   ④ 本地额度闸：**已知**两池皆空时直接回 429，不白撞上游
 //   ⑤ 「内容太长了」的 400/413/422 → 把文案换成 magpie `tooLongRe` 认得的中文写法，
 //      否则整轮会话会以 400 失败（详见 `rewriteTooLongRefusal` 的注释）
@@ -20,10 +19,18 @@
 //   漏拦 = 上游回一次错误（有明确文案）；错拦 = 一个好好的号发不出请求。
 
 import { _pure } from "./pure.mjs"
-import { CHAT_TIMEOUT_MS, CLIENT_UA, ERROR_CODES } from "./constants.mjs"
+import { CHAT_TIMEOUT_MS, CLIENT_UA, ERROR_CODES, SUCCESS_CODE } from "./constants.mjs"
 import { stripOfficialSoulPrompt } from "./prompt.mjs"
 import { chatTracingHeaders } from "./tracing.mjs"
-import { createCooldown, createPacer, createRateBudget, retryAfterMs, hostRetryAfterSeconds } from "./pacing.mjs"
+import {
+  createCooldown,
+  createPacer,
+  createRateBudget,
+  retryAfterMs,
+  hostRetryAfterSeconds,
+  hasUpstreamRetryAfter,
+} from "./pacing.mjs"
+import { desktopSignedRequest } from "./desktop/transport.mjs"
 import { exhausted, dailyExhausted } from "./usage.mjs"
 
 const { businessCode, isAuthErrorCode, prefersTagFormat, rewriteImagesToTags } = _pure
@@ -43,6 +50,22 @@ const loomyBudget = createRateBudget({
 /** 这个 session 还要冷却多久（毫秒）；0 = 可以发。 */
 export function coolingFor(session) {
   return loomyCooldown.waitFor(String(session ?? ""))
+}
+
+// 保留目录声明的原生档位，只转换其他 SDK 使用的别名。
+function normalizeDeepSeekChat(body) {
+  if (body.max_tokens !== undefined) {
+    body.max_completion_tokens ??= body.max_tokens
+    delete body.max_tokens
+  }
+  if (body.store === undefined) body.store = false
+  const effort = (value) => {
+    if (value === "minimal") return "low"
+    if (value === "max") return "high"
+    return value
+  }
+  if (typeof body.reasoning_effort === "string") body.reasoning_effort = effort(body.reasoning_effort)
+  if (typeof body.reasoning?.effort === "string") body.reasoning.effort = effort(body.reasoning.effort)
 }
 
 export async function chatFetch({ input, init, credential, session, usageValue, lockPermanent = false }) {
@@ -86,6 +109,7 @@ export async function chatFetch({ input, init, credential, session, usageValue, 
     })
   }
 
+  const isChat = /\/chat\/completions\/?$/.test(url.split(/[?#]/, 1)[0])
   let model = ""
   // 含原生图片块时用途头要换成 `kb.vision`：官方客户端识图走的就是这个用途
   //（`electron/utils/request-purpose.js` 的 `KB_VISION`），`chat.message` 那条路
@@ -95,6 +119,10 @@ export async function chatFetch({ input, init, credential, session, usageValue, 
     const parsed = JSON.parse(bodyText)
     model = parsed?.model ?? ""
     hasImages = _pure.hasNativeImageBlock(parsed)
+    if (isChat && /^deepseek-v4(?:\.1)?-flash(?:-\d{4})?$/i.test(model)) {
+      normalizeDeepSeekChat(parsed)
+      bodyText = JSON.stringify(parsed)
+    }
   } catch {
     // 非 JSON body：原样透传
   }
@@ -151,7 +179,7 @@ export async function chatFetch({ input, init, credential, session, usageValue, 
   // traceparent **必带**，缺了上游会挂住直到超时；ChatId/MsgId/TurnId/InvokeOrigin/
   // X-Loomy-Request-Purpose/loomy-version 同属一条请求的协议面。
   // 只给 `/chat/completions` 加 —— 生图/embedding 不是这套契约。
-  if (/\/chat\/completions\/?$/.test(target)) {
+  if (isChat) {
     for (const [key, value] of Object.entries(chatTracingHeaders({
       sessionId: magpieSession,
       ...(hasImages ? { purpose: "kb.vision" } : {}),
@@ -159,11 +187,25 @@ export async function chatFetch({ input, init, credential, session, usageValue, 
       incoming.set(key, value)
     }
   }
-  // 冷却期内直接短路上游：不再制造新的 429（否则越限越撞、越撞越限）。
-  // 回一个 429 + code: rate_limited，宿主据此退避或换号。
-  const cooling = loomyCooldown.waitFor(session)
-  if (cooling > 0) {
-    const seconds = Math.max(1, Math.ceil(cooling / 1000))
+  const sessionKey = String(session ?? "")
+  const pathname = new URL(target).pathname
+
+  // 只有同一账号的本机 Loomy 2.0 正在运行且能提供设备令牌时才改走官方客户端
+  // 形状；否则保持原请求头。每次重试都重新签名，时间、body 与 traceparent 都不过期。
+  const headersFor = async (body) => {
+    if (!isChat || !body) return incoming
+    const signed = await desktopSignedRequest({
+      credential,
+      session,
+      method,
+      pathname,
+      body,
+    })
+    return signed?.headers ?? incoming
+  }
+
+  const coolingResponse = (remainingMs) => {
+    const seconds = Math.max(1, Math.ceil(remainingMs / 1000))
     return jsonResponse(429, {
       error: {
         message: `Loomy 账号冷却中（上次被限流），${seconds} 秒后可重试`,
@@ -174,38 +216,55 @@ export async function chatFetch({ input, init, credential, session, usageValue, 
     }, { "retry-after": String(seconds) })
   }
 
-  // 节奏 + 撞限流就冻结这个账号。
-  // ⚠ 原样返回 Response：不读 body、不转格式（否则流式首块会丢）。
-  const sendOnce = (body, holdMs) =>
-    loomyBudget(String(session ?? "")).then(() => loomyPace(String(session ?? ""), async () => {
-      const res = await fetch(target, { ...(init ?? {}), method, headers: incoming, body: body || undefined, signal })
-      if (res.status === 429 || res.status === 503) {
-        // holdMs === 0 表示「这次只是探测性重试，先别按 90 秒冻结账号」
-        const ms = holdMs === undefined ? retryAfterMs(res) : holdMs
-        if (ms > 0) loomyCooldown.hold(String(session ?? ""), ms)
-      }
-      return res
-    }))
+  // 忙碌型 503/429 与真正配额限流分开：前者只暂停数秒，后者默认 90 秒；
+  // 上游一旦明确给出 Retry-After，就完全按它来，不再用本地 3/5 秒提前重试。
+  const throttleHoldMs = async (res) => {
+    if (hasUpstreamRetryAfter(res)) return retryAfterMs(res)
+    const said = await res.clone().text().catch(() => "")
+    if (/当前繁忙|繁忙|稍候|busy|overload|容量/i.test(said)) return 8_000
+    return res.status === 503 ? 8_000 : 90_000
+  }
+
+  // 冷却检查、签名、fetch 和记冷却都在同一条账号队列内完成。排队的请求真正
+  // 轮到自己时若账号已冷却，会在这里短路，绝不使用进队前看到的旧状态。
+  const sendOnce = (body) => loomyPace(sessionKey, async () => {
+    const cooling = loomyCooldown.waitFor(sessionKey)
+    if (cooling > 0) return { coolingMs: cooling }
+    await loomyBudget(sessionKey)
+    const headers = await headersFor(body)
+    let res = await fetch(target, {
+      ...(init ?? {}),
+      method,
+      headers,
+      body: body || undefined,
+      signal,
+    })
+    if (res.status === 429 || res.status === 503) {
+      const holdMs = await throttleHoldMs(res)
+      loomyCooldown.hold(sessionKey, holdMs)
+      res = withRetryAfter(res, Math.max(1, Math.ceil(holdMs / 1000)))
+    }
+    return { response: res }
+  })
+
+  const send = async (body) => {
+    // 热路径先快速拒绝，避免每个冷却中的调用都白等一轮节奏器；真正的竞态
+    // 仍由队列内部第二次检查兜底。
+    const cooling = loomyCooldown.waitFor(sessionKey)
+    if (cooling > 0) return coolingResponse(cooling)
+    const result = await sendOnce(body)
+    return result.coolingMs ? coolingResponse(result.coolingMs) : result.response
+  }
 
   let response
   try {
-    response = await sendOnce(bodyText)
+    response = await send(bodyText)
   } catch (error) {
     // 只有**调用方**主动取消才往外抛；本插件自己的超时按上游失败处理（回 502）
     if (callerSignal?.aborted) throw error
     return jsonResponse(502, {
       error: { message: `Loomy 请求失败：${error?.message ?? error}`, type: "api_error" },
     })
-  }
-
-  // ①' 过载型 429/503（"模型服务当前繁忙"）：这是上游容量抖动，不是账号配额用尽。
-  //     先等 3~5 秒重试一次；仍失败只冻结 8 秒，而不是按配额限流冻 90 秒。
-  if ((response.status === 429 || response.status === 503) && !callerSignal?.aborted) {
-    const said = await response.clone().text().catch(() => "")
-    if (/当前繁忙|繁忙|稍候|busy|overload|容量/i.test(said)) {
-      await new Promise((r) => setTimeout(r, response.status === 503 ? 3000 : 5000))
-      response = await sendOnce(bodyText, 8000)
-    }
   }
 
   // ②' 图片格式兜底（实测 2026-11-08）：网关的后端路由会漂移 —— 同一个 model 名
@@ -218,7 +277,7 @@ export async function chatFetch({ input, init, credential, session, usageValue, 
     const retryBody = taggedBody(bodyText)
     if (retryBody !== null) {
       try {
-        const retried = await sendOnce(retryBody)
+        const retried = await send(retryBody)
         response = withImageRetryHeader(retried)
       } catch (error) {
         if (callerSignal?.aborted) throw error
@@ -229,9 +288,20 @@ export async function chatFetch({ input, init, credential, session, usageValue, 
 
   // ③ 只有 JSON 响应才解析业务码；SSE 原样透传
   const contentType = (response.headers.get("content-type") ?? "").toLowerCase()
-  if (contentType.includes("application/json")) {
+  if (contentType.includes("application/json") && !contentType.includes("text/event-stream")) {
     const payload = await response.clone().json().catch(() => null)
-    if (payload !== null && isAuthErrorCode(businessCode(payload))) {
+    const code = Number.isInteger(payload?.code) ? String(payload.code) : businessCode(payload)
+    const expired = isAuthErrorCode(code)
+    if (isChat && response.ok && code && code !== SUCCESS_CODE && code !== "0" && !payload.choices?.length) {
+      // 只转交固定的错误类别，避免将上游返回的原文传给宿主。
+      if (expired) {
+        return jsonResponse(401, {
+          error: { type: "authentication_error", message: "Loomy 登录已失效，请重新登录。" },
+        }, { "X-Magpie-Sign-In": "expired" })
+      }
+      return jsonResponse(502, { error: { type: "api_error", message: "Loomy 未能完成聊天请求。" } })
+    }
+    if (expired) {
       const headers = new Headers(response.headers)
       headers.set("X-Magpie-Sign-In", "expired")
       return new Response(response.body, { status: response.status, statusText: response.statusText, headers })

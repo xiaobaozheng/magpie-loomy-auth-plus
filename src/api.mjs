@@ -207,23 +207,18 @@ export async function tokenRequest(method, pathAndQuery, session, body, what, fe
   if (body !== undefined) headers["Content-Type"] = "application/json"
   if (body !== undefined) payload = JSON.stringify(body)
 
-  // 冷却期内一个字节都不出站：这正是「撞 429 还继续打」的止血点。
-  // 抛出去的失败带 stale: true，调用方据此沿用上次成功读数（卡片写「限流中」）。
-  const cooling = queryCoolingFor(key)
-  if (cooling > 0) throw throttledError(what, `账号限流冷却中`, cooling)
-
-  // 真正轮到自己出站时才记账：限速排队可能等几秒，提前记会让日志时间早于实际发送，
-  // 统计窗口也会把「还在排队的」算成已发。仍然在 fetch 之前记，网络失败/超时也计入
-  // （那些请求同样已发给上游，风控照样算一次）。缓存命中不会走到这里；写端点由
-  // queryKindFor() 过滤掉。
-  const send = async () => {
+  // 一次查询的「检查冷却 → 预算排队 → 出站 → 读响应 → 记冷却/成功」必须
+  // 在同一个账号队列项里完成。否则后一个请求可能先用旧状态进队，再在前一个
+  // 429 已经记账后发出去；或者更早的 200 迟到后清掉刚记下的新冷却。
+  const perform = async () => {
     // 跨日后的第一次读取先等指纹偏移（只对 GET：写端点不该被拖到下一次业务日）。
     // 放在记账之前 —— 记账时间必须是真实发送时间。
     if (method === "GET" && QUERY_DAY_STAGGER) await cycleStagger(key)
     recordUsageRequest({ method, pathAndQuery, what })
     // 每次真正发送才创建超时 signal —— 若在排队前创建，等待时间会吃掉 20 秒预算。
+    let res
     try {
-      return await fetcher(`${INTEGRATION_BASE}${pathAndQuery}`, {
+      res = await fetcher(`${INTEGRATION_BASE}${pathAndQuery}`, {
         method,
         headers,
         ...(payload === undefined ? {} : { body: payload }),
@@ -232,38 +227,44 @@ export async function tokenRequest(method, pathAndQuery, session, body, what, fe
     } catch (error) {
       throw networkError(what, error)
     }
+
+    const json = await readJson(res)
+    if (!res.ok) {
+      const message = json === null ? "" : businessMessage(json)
+      if (json !== null && isAuthErrorCode(businessCode(json))) throw signInExpired(message || `${what}：登录已失效`)
+      // 429 / 403 / 503 都是「上游在拒绝这个账号的查询」，不是请求内容错了：
+      // 退避计数 +1、按账号冻结，并把失败标成 stale（这次没有可信的新读数）。
+      if (isThrottleStatus(res.status)) throw noteThrottle(key, res.status, what, message)
+      throw httpError(res.status, `${what}返回 HTTP ${res.status}${message ? `：${message}` : ""}`)
+    }
+    if (json === null) throw httpError(502, `${what}失败：响应不是 JSON`)
+    // 鉴权失效码无论严格与否都要认出来 —— 它决定宿主要不要把这个号标成需重新登录。
+    if (!strictEnvelope) {
+      if (isAuthErrorCode(businessCode(json))) throw signInExpired(businessMessage(json) || `${what}：登录已失效`)
+    } else {
+      ensureSuccess(json, what)
+    }
+    // 一次完整成功就清零：退避按「连续被限流」计，不按历史累计。
+    queryThrottleStreak.delete(key)
+    queryCooldown.clear(key)
+    return unwrap(json)
   }
 
-  const paceKey = key
-  // 只有 fetch 本身的失败才归为网络错误；节奏器/预算桶的异常原样抛出，
-  // 免得把编程错误伪装成「网络异常」掩盖问题。
-  const res = shouldPaceQuery(fetcher)
-    ? await queryPace(paceKey, async () => {
-        await queryBudget(paceKey)
-        return send()
-      })
-    : await send()
+  const checkCooling = () => {
+    // 冷却期内一个字节都不出站；失败带 stale，调用方沿用上次成功读数。
+    const cooling = queryCoolingFor(key)
+    if (cooling > 0) throw throttledError(what, "账号限流冷却中", cooling)
+  }
 
-  const json = await readJson(res)
-  if (!res.ok) {
-    const message = json === null ? "" : businessMessage(json)
-    if (json !== null && isAuthErrorCode(businessCode(json))) throw signInExpired(message || `${what}：登录已失效`)
-    // 429 / 403 / 503 都是「上游在拒绝这个账号的查询」，不是请求内容错了：
-    // 退避计数 +1、按账号冻结，并把失败标成 stale（这次没有可信的新读数）。
-    if (isThrottleStatus(res.status)) throw noteThrottle(paceKey, res.status, what, message)
-    throw httpError(res.status, `${what}返回 HTTP ${res.status}${message ? `：${message}` : ""}`)
-  }
-  if (json === null) throw httpError(502, `${what}失败：响应不是 JSON`)
-  // 鉴权失效码无论严格与否都要认出来 —— 它决定宿主要不要把这个号标成需重新登录。
-  if (!strictEnvelope) {
-    if (isAuthErrorCode(businessCode(json))) throw signInExpired(businessMessage(json) || `${what}：登录已失效`)
-  } else {
-    ensureSuccess(json, what)
-  }
-  // 一次完整成功就清零：退避按「连续被限流」计，不按历史累计。
-  queryThrottleStreak.delete(paceKey)
-  queryCooldown.clear(paceKey)
-  return unwrap(json)
+  // 热路径快速拒绝；进入队列后再查一次，挡住「进队时尚未冷却、出队前才被
+  // 前一个响应记了冷却」的竞态。
+  checkCooling()
+  if (!shouldPaceQuery(fetcher)) return perform()
+  return queryPace(key, async () => {
+    checkCooling()
+    await queryBudget(key)
+    return perform()
+  })
 }
 
 /** 会被上游当「限流」处理的 HTTP 状态码。403 在 Loomy 上同样是风控拒绝，不是权限问题。 */
@@ -609,9 +610,9 @@ export async function claimDailyQuota(session, options = {}) {
  *   也不保证带信封 `code`。换成严格判业务码会把「没有 code」变成 502 —— 目录挂了，
  *   整张模型表退回静态表。这里只拦「明确说登录失效」的那种。
  */
-export async function fetchModels(session, fetcher = fetch) {
+export async function fetchModels(session, fetcher = fetch, fallback) {
   const data = await tokenRequest("GET", "/api/v1/models", session, undefined, "模型目录", fetcher, { strictEnvelope: false })
-  const models = parseModels(data)
+  const models = parseModels(data, fallback)
   if (!models.length) throw httpError(502, "Loomy 模型目录为空或格式不认识")
   return models
 }

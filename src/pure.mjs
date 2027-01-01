@@ -464,7 +464,7 @@ function isFreeModel(displayName, rate) {
  *
  *   ⇒ `type` 是上游自己标错过的字段，`output_modalities` 才是「它到底吐什么」。
  */
-function parseModels(payload) {
+function parseModels(payload, fallback = {}) {
   const rows = Array.isArray(payload?.data) ? payload.data : Array.isArray(payload) ? payload : []
   const out = []
   for (const row of rows) {
@@ -476,7 +476,9 @@ function parseModels(payload) {
     if (Array.isArray(outputs) && outputs.length > 0 && !outputs.some((m) => String(m).toLowerCase() === "text")) continue
 
     const caps = row?.capabilities && typeof row.capabilities === "object" ? row.capabilities : undefined
-    const [name, rate] = splitRateSuffix(typeof row?.name === "string" && row.name.trim() ? row.name : id)
+    const base = fallback[id]
+    const label = [row.name, row.display_name, base?.name].find((s) => typeof s === "string" && s.trim())
+    const [name, rate] = splitRateSuffix(label ?? id)
     const efforts = Array.isArray(row?.reasoning_efforts)
       ? row.reasoning_efforts.filter((e) => typeof e === "string" && e.trim() !== "")
       : []
@@ -484,17 +486,18 @@ function parseModels(payload) {
     out.push({
       id,
       name: name || id,
-      context: positive(row?.context_length) ?? positive(row?.context_window) ?? positive(row?.max_input_tokens),
-      output: positive(row?.max_output_tokens) ?? positive(row?.max_completion_tokens),
-      reasoning: caps?.reasoning === true || efforts.length > 0,
-      toolCall: caps?.function_calling !== false,
-      images: caps?.vision === true || hasModality(caps?.input_modalities, "image"),
+      context: positive(row.context_length) ?? positive(row.context_window) ?? positive(row.max_input_tokens) ?? positive(row.limit?.context),
+      output: positive(row.max_output_tokens) ?? positive(row.max_completion_tokens) ?? positive(row.max_tokens) ?? positive(row.limit?.output),
+      reasoning: caps?.reasoning ?? (efforts.length > 0 || base?.capabilities?.reasoning === true),
+      toolCall: caps?.function_calling ?? base?.capabilities?.toolcall ?? true,
+      images: caps?.vision === true || hasModality(caps?.input_modalities, "image") ||
+        (caps?.vision == null && !Array.isArray(caps?.input_modalities) && base?.capabilities?.input?.image === true),
       video: hasModality(caps?.input_modalities, "video"),
       efforts,
       defaultEffort:
         typeof row?.default_reasoning_effort === "string" ? row.default_reasoning_effort : undefined,
       rate,
-      free: isFreeModel(row?.name, rate),
+      free: isFreeModel(name, rate),
     })
   }
   return out
